@@ -636,7 +636,7 @@ internal object BridgeScript {
     return false;
   }
 
-  var lastLeaveActivity = -1;
+  var lastLeaveAt = 0;
   function dispatchIdleLeave() {
     var opts = { bubbles: false, cancelable: true, view: window, clientX: -1, clientY: -1 };
     try { window.dispatchEvent(new MouseEvent('mouseleave', opts)); } catch (e) {}
@@ -676,7 +676,8 @@ internal object BridgeScript {
 
   function idleTick() {
     try {
-      if (Date.now() - lastActivityAt < IDLE_BLUR_MS) return;
+      var now = Date.now();
+      if (now - lastActivityAt < IDLE_BLUR_MS) return;
       var a = document.activeElement;
       var hasFocus = !!(a && a !== document.body && a !== document.documentElement);
       if (hasFocus) {
@@ -692,10 +693,13 @@ internal object BridgeScript {
           hasFocus = !!(a && a !== document.body && a !== document.documentElement);
         }
       }
+      if (!hasFocus && ringEl) clearRing();
       if (hasFocus) return;
-      if (lastLeaveActivity === lastActivityAt) return;
       if (!hasLargePlayingVideo()) return;
-      lastLeaveActivity = lastActivityAt;
+      // Repeat periodically while idle so controls that are re-shown by the
+      // player without user input (e.g. stream events) are hidden again too.
+      if (now - lastLeaveAt < IDLE_BLUR_MS) return;
+      lastLeaveAt = now;
       dispatchIdleLeave();
     } catch (e) {}
   }
