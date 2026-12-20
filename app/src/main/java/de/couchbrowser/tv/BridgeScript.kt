@@ -187,7 +187,7 @@ internal object BridgeScript {
       var els = document.querySelectorAll('[role="button"],button,[onclick],[aria-label],[title]');
       var vw = window.innerWidth || 1;
       var vh = window.innerHeight || 1;
-      for (var i = 0; i < els.length && i < 200; i++) {
+      for (var i = 0; i < els.length; i++) {
         var e = els[i];
         if (!isVisible(e)) continue;
         var r = e.getBoundingClientRect();
@@ -195,10 +195,11 @@ internal object BridgeScript {
         if ((r.width * r.height) > vw * vh * 0.35) continue;
         // Ignore controls in the bottom control bar.
         if ((r.top + r.height / 2) > vh * 0.72) continue;
-        var label = ((e.getAttribute('aria-label') || '') + ' ' +
-          (e.getAttribute('title') || '') + ' ' +
-          (e.textContent || '').trim().slice(0, 120)).toLowerCase();
-        if (/(unmute|un-mute|sound|audio|stumm|ton|mute)/.test(label)) return true;
+        var aria = (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '');
+        var ownText = (e.textContent || '').trim();
+        if (ownText.length > 80) ownText = '';
+        var label = (aria + ' ' + ownText).toLowerCase();
+        if (/unmute|un-mute|entstumm|stummschaltung\s+aufheben|ton\s+(an|einschalten)|turn\s+on\s+sound|enable\s+sound|(click|tap)\s+(to|for)\s+(unmute|sound)|sound\s+on|son\s+activ|activar\s+sonido|attiva\s+l['\u2019]?audio|riattiva\s+l['\u2019]?audio/.test(label)) return true;
       }
     } catch (e) {}
     return false;
