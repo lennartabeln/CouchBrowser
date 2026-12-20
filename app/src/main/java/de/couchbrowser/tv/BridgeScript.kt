@@ -43,6 +43,29 @@ internal object BridgeScript {
     } catch (e) {}
   }
 
+  var managedFocus = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  function markManaged(el) {
+    if (!el) return;
+    try {
+      if (managedFocus) managedFocus.add(el);
+      else el.__couchManagedFocus = true;
+    } catch (e) {}
+  }
+  function unmarkManaged(el) {
+    if (!el) return;
+    try {
+      if (managedFocus) managedFocus.delete(el);
+      else el.__couchManagedFocus = false;
+    } catch (e) {}
+  }
+  function isManaged(el) {
+    if (!el) return false;
+    try {
+      if (managedFocus) return managedFocus.has(el);
+      return !!el.__couchManagedFocus;
+    } catch (e) { return false; }
+  }
+
   function clearRing() {
     if (!ringEl) return;
     try { ringEl.classList.remove(RING_CLASS); } catch (e) {}
@@ -52,7 +75,7 @@ internal object BridgeScript {
   function setRing(el) {
     clearRing();
     if (!el || !el.classList) return;
-    try { el.classList.add(RING_CLASS); ringEl = el; } catch (e) {}
+    try { el.classList.add(RING_CLASS); ringEl = el; markManaged(el); } catch (e) {}
   }
 
   try { window.addEventListener('pointerdown', clearRing, true); } catch (e) {}
@@ -505,6 +528,10 @@ internal object BridgeScript {
     cancelPendingFocus();
     try {
       var t = ev && ev.target;
+      if (t && t.classList && !t.classList.contains('__tv_focus_ring')) {
+        var tag0 = (t.tagName || '').toLowerCase();
+        if (tag0 !== 'iframe' && tag0 !== 'frame') markManaged(t);
+      }
       if (ringEl && t && t !== ringEl && !(ringEl.contains && ringEl.contains(t))) {
         var tag = (t.tagName || '').toLowerCase();
         if (t.classList && tag !== 'iframe' && tag !== 'frame') setRing(t);
@@ -567,9 +594,11 @@ internal object BridgeScript {
       if (!hasPlayingVideo()) return;
       // Never blur elements navigated by NavScript (main-page focus / iframe ring).
       if (a.classList && a.classList.contains('__tv_focus_ring')) return;
-      // Only blur elements marked by the bridge's own focus ring (player controls).
-      if (!(a.classList && a.classList.contains('__couchFocus'))) return;
+      // Only blur elements that were focused through the bridge/pointer controls;
+      // the marker survives visual clearRing() on pointerdown.
+      if (!isManaged(a)) return;
       try { a.blur(); } catch (e) {}
+      unmarkManaged(a);
       clearRing();
       reportNoFocus();
       lastActivityAt = Date.now();
