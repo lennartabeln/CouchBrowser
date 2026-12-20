@@ -1,8 +1,8 @@
-# Couch Browser - eingebaute Blockliste (Werbe- und Tracking-Domains)
-# Format: eine Domain pro Zeile (Subdomains sind automatisch mit blockiert).
-# Kommentare beginnen mit '#'.
+# Couch Browser - built-in blocklist (ad and tracking domains)
+# Format: one domain per line (subdomains are blocked automatically).
+# Comments start with '#'.
 #
-# Google Werbung / Analyse
+# Google advertising / analytics
 doubleclick.net
 googlesyndication.com
 googleadservices.com
@@ -12,7 +12,7 @@ google-analytics.com
 adservice.google.com
 2mdn.net
 #
-# Grosse Werbenetzwerke / Ad-Exchanges
+# Large ad networks / ad exchanges
 adnxs.com
 adsrvr.org
 amazon-adsystem.com
@@ -59,7 +59,7 @@ mopub.com
 flurry.com
 appsflyer.com
 #
-# Popunder-, Redirect- und Skandal-Werbenetzwerke
+# Popunder, redirect, and scam ad networks
 popads.net
 popmyads.com
 popcash.net
@@ -92,7 +92,7 @@ a-ads.com
 onclickads.net
 displaycontentnetwork.com
 #
-# Weitere Tracker / Analyse
+# Other trackers / analytics
 adsafeprotected.com
 moatads.com
 quantserve.com

@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 data class Bookmark(val title: String, val url: String)
 
-/** Speichert Lesezeichen als JSON in den SharedPreferences. */
+/** Stores bookmarks as JSON in SharedPreferences. */
 class BookmarkStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("bookmarks", Context.MODE_PRIVATE)
@@ -29,7 +29,7 @@ class BookmarkStore(context: Context) {
         return items.any { key(it.url) == k }
     }
 
-    /** Fuegt ein Lesezeichen hinzu (true) oder entfernt es (false). */
+    /** Adds a bookmark (true) or removes it (false). */
     fun toggle(title: String?, url: String): Boolean {
         val k = key(url)
         val existing = items.firstOrNull { key(it.url) == k }

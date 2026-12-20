@@ -35,13 +35,13 @@ android {
     }
 
     lint {
-        // Projektvorgabe: targetSdk 34 ist bewusst auf Android TV 14 / Google TV 14 ausgerichtet.
+        // Project policy: targetSdk 34 intentionally targets Android TV 14 / Google TV 14.
         disable += "OldTargetApi"
     }
 }
 
 dependencies {
-    // androidx.webkit 1.18.0 setzt minSdk 24 voraus; die App unterstuetzt weiterhin minSdk 23.
+    // androidx.webkit 1.18.0 requires minSdk 24; the app continues to support minSdk 23.
     //noinspection GradleDependency
     implementation("androidx.webkit:webkit:1.12.1")
 }

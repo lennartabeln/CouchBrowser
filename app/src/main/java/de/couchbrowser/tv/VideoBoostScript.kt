@@ -1,30 +1,31 @@
 package de.couchbrowser.tv
 
 /**
- * Generischer Wiedergabe-Optimierer fuer schnelle Wiedergabe (z. B. 2x) in eingebetteten Playern.
+ * Generic playback optimizer for fast playback (e.g. 2x) in embedded players.
  *
- * 1) Frame-Kick: Auf schwachen Android-TV-Geraeten (MediaTek-Decoder + Mali-GPU unter
- *    WebView/Chromium) kann der Videopfad bei playbackRate > 1 in einen Zustand geraten, in dem
- *    der Decoder Rueckstau meldet und ein grosser Teil der Bilder verworfen wird. Ein kurzer,
- *    stummer, schwarzer Zweit-Decoder (8x8 px, 2 s, lokales MP4 als Data-URI) laesst den
- *    Video-/Display-Pfad neu konfigurieren; danach laeuft die Wiedergabe wieder mit voller
- *    Geschwindigkeit. Der Geschwindigkeitswechsel wird um maximal ~700 ms zurueckgestellt, bis
- *    der Mini-Decoder spielt und Bilder liefert.
+ * 1) Frame kick: On weak Android TV devices (MediaTek decoder + Mali GPU under
+ *    WebView/Chromium), the video path can enter a state at playbackRate > 1 where the
+ *    decoder reports backpressure and a large share of frames is dropped. A short,
+ *    silent, black second decoder (8x8 px, 2 s, local MP4 as data URI) makes the
+ *    video/display path reconfigure; afterwards playback runs at full speed again.
+ *    The speed change is delayed by at most ~700 ms until the mini decoder is playing
+ *    and delivering frames.
  *
- * 2) A/V-Sync: Chromium verrechnet beim Android-Audio-Sink (Java-AudioTrackOutputStream) die
- *    Geraete-Ausgabe-Latenz nicht (nur den App-Puffer); auf TV-Geraeten mit HDMI-eARC liegt
- *    darueber hinaus ~150 ms HAL-Latenz. Bei 2x laeuft das Bild dadurch hoerbar vor dem Ton.
- *    Fuer MSE-Streams mit eigenem Audio-SourceBuffer wird das Audio in ein zweites, verstecktes
- *    Audio-Element gespiegelt. Der Spiegel laeuft staendig stumm mit (Decoder/WSOLA bleiben
- *    warm), wird beim Umschalten auf >1x um rate * 150 ms voraus positioniert und hoerbar
- *    geschaltet; der Original-Ton liegt dabei auf einem WebAudio-Gain von 0. Faellt der
- *    Spiegel aus oder wechselt die Quelle, wird das Originalaudio sofort wieder hoerbar.
+ * 2) A/V sync: Chromium does not account for device output latency on the Android audio
+ *    sink (Java AudioTrackOutputStream) (only the app buffer); on TV devices with HDMI
+ *    eARC there is an additional ~150 ms HAL latency. At 2x, video therefore audibly runs
+ *    ahead of audio. For MSE streams with their own audio SourceBuffer, audio is mirrored
+ *    into a second hidden audio element. The mirror runs muted continuously (decoder/WSOLA
+ *    stay warm), is positioned ahead by rate * lead (app setting, default 0.20 s) when
+ *    switching to >1x, and made audible; the original audio is muted via a WebAudio gain
+ *    of 0. If the mirror fails or the source changes, the original audio becomes audible
+ *    again immediately and the mirror is re-engaged automatically afterwards.
  *
- * Das Skript ist voellig generisch: Es beobachtet nur <video>, MediaSource und SourceBuffer,
- * benoetigt kein Netzwerk und kein Seitenwissen. DRM-geschuetzte Inhalte bleiben unberuehrt.
+ * The script is completely generic: it only observes <video>, MediaSource and SourceBuffer,
+ * needs no network and no site knowledge. DRM-protected content remains untouched.
  */
 internal object VideoBoostScript {
-    // 320x180, 15 fps, 2 s, H.264 Baseline, schwarz, ohne Audio (ca. 2,6 KB).
+    // 320x180, 15 fps, 2 s, H.264 Baseline, black, no audio (approx. 2.6 KB).
     private const val KICK_MP4_B64 = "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"
 
     val JS = """
@@ -32,28 +33,26 @@ internal object VideoBoostScript {
   if (window.__couchVideoBoost) return;
   window.__couchVideoBoost = true;
 
-  // Generischer Wiedergabe-Optimierer fuer schnelle Wiedergabe (z. B. 2x).
+  // Generic playback optimizer for fast playback (e.g. 2x).
   //
-  // 1) Frame-Kick: Auf schwachen TV-Geraeten kann der WebView-Videopfad bei
-  //    playbackRate > 1 in einen Zustand mit massiven Frame-Verwuerfen und
-  //    einbrechender Geschwindigkeit geraten. Ein kurzer, stummer, schwarzer
-  //    Zweit-Decoder (8x8 px, 2 s, lokales MP4 als Data-URI) laesst den
-  //    Video-/Display-Pfad neu konfigurieren.
+  // 1) Frame kick: On weak TV devices, the WebView video path can enter a state at
+  //    playbackRate > 1 with massive frame drops and collapsing speed. A short,
+  //    silent, black second decoder (8x8 px, 2 s, local MP4 as data URI) makes the
+  //    video/display path reconfigure.
   //
-  // 2) A/V-Sync: Chromium verrechnet beim Android-Audio-Sink die Geraete-
-  //    Ausgabe-Latenz nicht (nur den App-Puffer); auf TV-Geraeten mit HDMI-eARC
-  //    liegt darueber hinaus ~150 ms HAL-Latenz. Bei 2x laeuft das Bild dadurch
-  //    hoerbar vor dem Ton. Fuer MSE-Streams mit eigenem Audio-SourceBuffer wird
-  //    das Audio in ein zweites, verstecktes Audio-Element gespiegelt. Der
-  //    Spiegel laeuft staendig stumm mit (damit Decoder/WSOLA warm sind) und
-  //    wird beim Umschalten auf >1x um rate * Vorlauf (App-Einstellung, Standard
-  //    0,22 s) voraus positioniert und hoerbar geschaltet; der Original-Ton wird
-  //    ueber einen WebAudio-Gain auf 0 gelegt. Haengt der Spiegel (Pufferluecke,
-  //    Spulen, Nachladen) oder wechselt die Quelle, wird das Originalaudio sofort
-  //    wieder hoerbar und der Spiegel danach automatisch sauber uebernommen.
+  // 2) A/V sync: Chromium does not account for device output latency on the Android
+  //    audio sink (only the app buffer); on TV devices with HDMI eARC there is an
+  //    additional ~150 ms HAL latency. At 2x, video therefore audibly runs ahead of
+  //    audio. For MSE streams with their own audio SourceBuffer, audio is mirrored
+  //    into a second hidden audio element. The mirror runs muted continuously (so
+  //    decoder/WSOLA stay warm) and is positioned ahead by rate * lead (app setting,
+  //    default 0.20 s) when switching to >1x, then made audible; the original audio is
+  //    muted via a WebAudio gain of 0. If the mirror stalls (buffer gap, seeking,
+  //    loading) or the source changes, the original audio becomes audible again
+  //    immediately and the mirror is handed over cleanly afterwards.
   //
-  // Voellig generisch: beobachtet nur <video>, MediaSource und SourceBuffer,
-  // kein Netzwerk, kein Seitenwissen. DRM-geschuetzte Inhalte bleiben unberuehrt.
+  // Completely generic: only observes <video>, MediaSource and SourceBuffer, no
+  // network, no site knowledge. DRM-protected content remains untouched.
   var B64 = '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';
   var MIN_RATE = 1.2;
   var syncLatency = 0.20;
@@ -61,7 +60,7 @@ internal object VideoBoostScript {
   var SYNC_MAX = 3.0;
   var SYNC_DEFAULT = 0.20;
 
-  // App-seitig einstellbarer Ton-Vorlauf (Sekunden) inkl. Weitergabe an verschachtelte Frames.
+  // App-configurable audio lead (seconds), also forwarded to nested frames.
   function setSyncLatency(v) {
     var n = Number(v);
     if (!isFinite(n)) return;
@@ -115,7 +114,7 @@ internal object VideoBoostScript {
   }
 
   // =====================================================================================
-  // MSE-Audio-Spiegel (A/V-Sync-Kompensation)
+  // MSE audio mirror (A/V sync compensation)
   // =====================================================================================
   var mirrorByMs = (typeof WeakMap === 'function') ? new WeakMap() : null;
   var sbAudioInfo = (typeof WeakMap === 'function') ? new WeakMap() : null;
@@ -360,7 +359,7 @@ internal object VideoBoostScript {
     } catch (e) {}
   }
 
-  // Spiegel stumm vorwaermen, waehrend das Video noch mit alter Rate laeuft.
+  // Prewarm the mirror muted while the video is still running at the old rate.
   function syncPrepare(v, targetRate) {
     try {
       var st = v.__couchSync;
@@ -370,10 +369,10 @@ internal object VideoBoostScript {
     } catch (e) {}
   }
 
-  // Liefert eine tatsaechlich gepufferte Abspielzeit nahe t (oder null).
-  // Kleine Luecken (bis maxGap s) werden uebersprungen, damit der reine
-  // Audio-Spiegel nicht an einer Pufferluecke haengen bleibt (ein <video>
-  // laeuft dort ueber die Videospur weiter, ein <audio> nicht).
+  // Returns a time near t that is actually buffered (or null).
+  // Small gaps (up to maxGap s) are skipped so the audio-only mirror does
+  // not get stuck at a buffer gap (a <video> continues via the video track
+  // there, an <audio> does not).
   function bufferedRangeFor(el, t, maxGap) {
     try {
       var b = el.buffered;
@@ -392,7 +391,7 @@ internal object VideoBoostScript {
     } catch (e) { return null; }
   }
 
-  // Gibt t zurueck, wenn t sicher in einem gepufferten Bereich liegt, sonst null.
+  // Returns t if t safely lies within a buffered range, otherwise null.
   function bufferedExact(el, t) {
     try {
       var b = el.buffered;
@@ -404,7 +403,7 @@ internal object VideoBoostScript {
     return null;
   }
 
-  // Originalton wieder hoerbar machen, Spiegel stumm/pausiert lassen.
+  // Make original audio audible again, leave mirror muted/paused.
   function setFallback(st, v) {
     try {
       if (!st || st.fallback) return;
@@ -422,8 +421,8 @@ internal object VideoBoostScript {
     } catch (e) {}
   }
 
-  // Spiegel wieder an die richtige Stelle setzen und stumm vorlaufen lassen.
-  // Im naechsten Tick wird uebernommen, sobald er stabil spielt.
+  // Reposition the mirror and let it run muted ahead.
+  // It is handed over on the next tick once it plays stably.
   function armFallbackRecovery(st, v, desired, rate) {
     try {
       var a = st.rec.el;
@@ -517,8 +516,8 @@ internal object VideoBoostScript {
       }
       if (rateChanged || userSeek) { st.errAvg = null; st.lastVT = undefined; st.lastAT = undefined; }
       if (userSeek) {
-        // Waehrend/Nach dem Spulen erst Originalton, der Spiegel wird im
-        // naechsten Tick gepuffert und sauber nachgefuehrt (keine Aussetzer).
+        // During/after seeking, use original audio first; the mirror is buffered
+        // and aligned cleanly on the next tick (no dropouts).
         setFallback(st, v);
         return;
       }
@@ -581,7 +580,7 @@ internal object VideoBoostScript {
             continue;
           }
           if (v.readyState < 3) {
-            // Video puffert selbst: Spiegel anhalten, bis das Video wieder laeuft.
+            // Video is buffering itself: pause the mirror until the video runs again.
             if (!a.paused) { try { a.pause(); } catch (e) {} }
             if (st.fbArmed) {
               st.fbArmed = false;
@@ -615,7 +614,7 @@ internal object VideoBoostScript {
             try { if (a.playbackRate !== rate) a.playbackRate = rate; } catch (e) {}
             var fbErr = desired - a.currentTime;
             if (fbErr > 1.0 && now - (st.lastSeek || 0) > 500) {
-              // Ziel weit weggelaufen (z. B. Pufferluecke): neu ansetzen.
+              // Target ran far away (e.g. buffer gap): reposition.
               st.lastSeek = now;
               armFallbackRecovery(st, v, desired, rate);
               continue;
@@ -630,9 +629,9 @@ internal object VideoBoostScript {
             }
             if (a.readyState < 3) continue;
             if (Math.abs(fbErr) > 0.3) {
-              // Der Spiegel laeuft noch stumm: mit Startvorlauf ausrichten
-              // (hoechstens einmal pro Sekunde, damit kein Seek-Dauerschleifen
-              // entsteht). Erst danach wird er hoerbar uebernommen.
+              // The mirror is still running muted: align it with start lead
+              // (at most once per second to avoid a seek loop). Only then is
+              // it handed over audibly.
               if (now - (st.lastSeek || 0) > 1000) {
                 var corr = bufferedExact(a, desired + (fbErr > 0 ? rate * 0.32 : 0));
                 if (corr === null) corr = exactDesired;
@@ -660,8 +659,8 @@ internal object VideoBoostScript {
             continue;
           }
 
-          // Aktiver Spiegelbetrieb: Haengt der Spiegel (Pufferluecke, Unterbrechung)
-          // oder ist die Zielstelle nicht gepuffert, sofort auf Originalton wechseln.
+          // Active mirror mode: if the mirror stalls (buffer gap, interruption)
+          // or the target position is not buffered, switch to original audio immediately.
           var vAdv = st.lastVT === undefined ? 0 : v.currentTime - st.lastVT;
           var aAdv = st.lastAT === undefined ? 0 : a.currentTime - st.lastAT;
           var stalled = (st.lastVT !== undefined && vAdv > 0.08 && aAdv < 0.02);
@@ -692,8 +691,8 @@ internal object VideoBoostScript {
 
           var err = desired - a.currentTime;
           if (Math.abs(err) > 0.6 && now - (st.lastSeek || 0) > 1200) {
-            // Grosse Abweichung: einmalig springen, mit Startvorlauf wie beim
-            // Aktivieren, damit der Sprung nicht sofort wieder hinterherhaengt.
+            // Large deviation: jump once, with start lead as on activation, so the
+            // jump does not immediately lag behind again.
             var seekT = bufferedExact(a, desired + (err > 0 ? rate * 0.32 : 0));
             if (seekT === null) seekT = bufferedExact(a, desired);
             if (seekT === null) seekT = target;
@@ -708,14 +707,14 @@ internal object VideoBoostScript {
             continue;
           }
           if (a.readyState < 3) {
-            // Daten knapp: nicht regeln; naechster Tick prueft auf Haenger.
+            // Data is low: do not adjust; next tick checks for stalls.
             continue;
           }
           if (st.errAvg === null || st.errAvg === undefined) st.errAvg = err;
           else st.errAvg = st.errAvg * 0.7 + err * 0.3;
           var want = rate;
           if (Math.abs(st.errAvg) > 0.05) {
-            // Sanfte, pitch-neutrale Regelung (max. +-3,5 %).
+            // Gentle, pitch-neutral regulation (max. +-3.5 %).
             var extra = st.errAvg / (Math.max(rate, 0.5) * 3.5);
             extra = Math.max(-0.035, Math.min(0.035, extra));
             want = rate * (1 + extra);
@@ -724,7 +723,7 @@ internal object VideoBoostScript {
             if (Math.abs(a.playbackRate - want) > 0.003) a.playbackRate = want;
           } catch (e) {}
         } else {
-          // Stumm mitlaufenden Spiegel vorwaermen/synchron halten.
+          // Keep the muted mirror prewarmed/in sync.
           var rec = findMirrorForVideo(v);
           if (rec && !rec.failed && rec.el && !v.paused && !v.ended && v.readyState >= 2) {
             var m = rec.el;
@@ -742,8 +741,8 @@ internal object VideoBoostScript {
             } else if (Math.abs(m.currentTime - v.currentTime) > 2.0) {
               try { m.currentTime = v.currentTime; } catch (e) {}
             }
-            // Schnelle Wiedergabe ohne aktiven Sync (z. B. weil das Spiegelziel
-            // beim Umschalten noch nicht gepuffert war): regelmaessig neu versuchen.
+            // Fast playback without active sync (e.g. because the mirror target was
+            // not buffered yet when switching): retry regularly.
             if (isFast(v) && v.readyState >= 3) {
               if (!v.__couchActRetry || now - v.__couchActRetry >= 700) {
                 v.__couchActRetry = now;
@@ -846,7 +845,7 @@ internal object VideoBoostScript {
         !v.paused && !v.ended && v.readyState >= 2 && v.playbackRate < MIN_RATE;
     } catch (e) {}
     if (needsKick) {
-      // Spiegel schon waehrend des Kicks stumm auf die Zielrate umstellen.
+      // Already switch the mirror to the target rate muted while the kick runs.
       syncPrepare(v, num);
     }
     if (!needsKick || !startKick(true, v)) {

@@ -61,17 +61,16 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Vollbild-Webbrowser fuer Android TV / Google TV.
+ * Fullscreen web browser for Android TV / Google TV.
  *
- * Bedienung:
- *  - Steuerkreuz navigiert im Direkt-Modus (Standard) per Fokus von Element zu Element
- *    oder bewegt im Zeiger-Modus einen virtuellen Zeiger; OK aktiviert bzw. tippt.
- *  - Im Seiten-Vollbild eines eingebetteten Players uebernimmt im Direkt-Modus die
- *    injizierte Bruecke Fokus-Navigation, Menue-Tasten und Spulen (ohne Dauercursor).
- *  - Menue-/Such-Taste, rote Farbtaste oder der Knopf in der Werkzeugleiste oeffnen das Menue.
- *  - Zurueck: System-Vollbild beenden, Adressbearbeitung abbrechen, Werkzeugleiste
- *    schliessen, offenes Player-Menue schliessen, Seiten-Vollbild beenden, Seite zurueck,
- *    App beenden.
+ * Controls:
+ *  - D-pad navigates between elements in direct mode (default) via focus, or moves a
+ *    virtual pointer in pointer mode; OK activates or taps.
+ *  - In page fullscreen of an embedded player, the injected bridge handles focus
+ *    navigation, menu keys, and seeking in direct mode (without a permanent cursor).
+ *  - Menu/Search button, red color button, or the toolbar button open the menu.
+ *  - Back: exit system fullscreen, cancel address editing, close toolbar, close open
+ *    player menu, exit page fullscreen, page back, exit app.
  */
 class MainActivity : Activity() {
 
@@ -183,7 +182,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // WebView-Konfiguration
+    // WebView configuration
     // ---------------------------------------------------------------------------------------
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -192,7 +191,7 @@ class MainActivity : Activity() {
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        // Database-Storage fuer aeltere WebView-Versionen weiter aktivieren (ab API 35 deprecated).
+        // Keep database storage enabled for older WebView versions (deprecated since API 35).
         settings.databaseEnabled = true
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)
@@ -232,8 +231,8 @@ class MainActivity : Activity() {
                 WebViewCompat.addDocumentStartJavaScript(webView, BridgeScript.JS, setOf("*"))
                 WebViewCompat.addDocumentStartJavaScript(webView, VideoBoostScript.JS, setOf("*"))
             } catch (_: Throwable) {
-                // Ohne Document-Start-Script greifen immer noch die nativen Sperren
-                // und die Initialisierung in onPageFinished.
+                // Without document-start script, native blocks and initialization
+                // in onPageFinished still apply.
             }
         }
     }
@@ -285,7 +284,7 @@ class MainActivity : Activity() {
             currentUrl = finishedUrl
             localPage = classify(finishedUrl)
             if (localPage == LocalPage.HOME) {
-                // Startseite ist immer der Anker der History.
+                // The home page is always the anchor of the history.
                 webView.clearHistory()
             }
             syncNavModeToPage(
@@ -296,7 +295,7 @@ class MainActivity : Activity() {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            // Aktuellen URL auch bei History-API-Navigationen (SPA) nachfuehren.
+            // Keep current URL updated for History API navigation (SPA) as well.
             if (!url.isNullOrEmpty()) {
                 currentUrl = url
                 localPage = classify(url)
@@ -306,7 +305,7 @@ class MainActivity : Activity() {
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError?) {
             if (!request.isForMainFrame) return
-            // Abgebrochene Navigationen (z. B. durch eine Umleitung auf die Blockiert-Seite) ignorieren.
+            // Ignore aborted navigations (e.g. through a redirect to the blocked page).
             if (error?.errorCode == -3) return
             val failed = request.url?.toString() ?: return
             if (isLocalUrl(failed)) return
@@ -389,7 +388,7 @@ class MainActivity : Activity() {
                 it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
             }.orEmpty()
             if (protectedMedia.isNotEmpty()) {
-                // Widevine / EME fuer DRM-geschuetzte Streams freigeben.
+                // Allow Widevine / EME for DRM-protected streams.
                 request.grant(protectedMedia.toTypedArray())
             } else {
                 request.deny()
@@ -404,7 +403,7 @@ class MainActivity : Activity() {
         ): Boolean = false
 
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-            // Popup-Alerts gar nicht erst anzeigen, Skript aber weiterlaufen lassen.
+            // Do not show popup alerts at all, but let the script continue running.
             result?.confirm()
             return true
         }
@@ -431,7 +430,7 @@ class MainActivity : Activity() {
             message: String?,
             result: JsResult?
         ): Boolean {
-            // "Wirklich verlassen?"-Dialoge unterdruecken und Navigation zulassen.
+            // Suppress "really leave?" dialogs and allow navigation.
             result?.confirm()
             return true
         }
@@ -459,9 +458,9 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Entscheidet, ob eine Navigation in der WebView erlaubt wird.
-     * Blockiert Werbe-/Tracking-Domains, Popups und alle Nicht-http(s)-Schemes
-     * (intent://, market://, tel:, ...), die sonst externe Apps oeffnen wuerden.
+     * Decides whether a navigation in the WebView is allowed.
+     * Blocks ad/tracking domains, popups, and all non-http(s) schemes
+     * (intent://, market://, tel:, ...), which would otherwise open external apps.
      */
     private fun handleUri(uri: Uri, isMainFrame: Boolean): Boolean {
         val scheme = uri.scheme?.lowercase() ?: return true
@@ -471,10 +470,10 @@ class MainActivity : Activity() {
                 if (isMainFrame) handleHomeCommand(uri)
                 return true
             }
-            // Interne Schemes, die normale Web-Inhalte (z. B. Player-iframes) nutzen.
+            // Internal schemes used by normal web content (e.g. player iframes).
             "about", "data", "blob", "javascript" -> return false
             "http", "https" -> Unit
-            // intent://, market://, tel:, mailto:, whatsapp:// usw. blockieren.
+            // Block intent://, market://, tel:, mailto:, whatsapp://, etc.
             else -> return true
         }
 
@@ -618,7 +617,7 @@ class MainActivity : Activity() {
         )
     }
 
-    /** Antwort fuer blockierte Unterressourcen: sieht fuer die Seite wie ein erfolgreicher Ladevorgang aus. */
+    /** Response for blocked subresources: looks like a successful load to the page. */
     private fun blockedSubresourceResponse(url: Uri): WebResourceResponse {
         val path = url.path?.lowercase() ?: ""
         val headers = mapOf(
@@ -663,7 +662,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Vollbild (Video)
+    // Fullscreen (video)
     // ---------------------------------------------------------------------------------------
 
     private fun exitFullscreen() {
@@ -684,7 +683,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Werkzeugleiste
+    // Toolbar
     // ---------------------------------------------------------------------------------------
 
     private fun reloadCurrentPage() {
@@ -717,8 +716,8 @@ class MainActivity : Activity() {
         btnNav.setOnClickListener { toggleNavMode() }
         btnClose.setOnClickListener { hideToolbar() }
 
-        // Ansichtsmodus: Adressfeld ist nicht editierbar, damit weder Tastatur noch Cursor
-        // erscheinen, solange es nur mit den Pfeiltasten angefahren wird.
+        // View mode: address field is not editable so neither keyboard nor cursor
+        // appears while it is only reached with the arrow keys.
         urlKeyListener = urlInput.keyListener
         urlInput.keyListener = null
         urlInput.isCursorVisible = false
@@ -735,8 +734,8 @@ class MainActivity : Activity() {
             if (hasFocus) showToolbarTooltip(urlInput)
             else if (tooltipAnchor === urlInput) hideToolbarTooltip()
         }
-        // Ohne aktive Bearbeitung (OK) reagiert das Adressfeld nur wie ein normaler Button:
-        // Pfeiltasten wechseln zum Nachbar-Button, erst OK startet die Bearbeitung.
+        // Without active editing (OK), the address field behaves like a normal button:
+        // arrow keys move to a neighboring button, only OK starts editing.
         urlInput.setOnKeyListener { _, keyCode, event ->
             val confirmKey = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                 keyCode == KeyEvent.KEYCODE_ENTER ||
@@ -776,7 +775,7 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> true
                 KeyEvent.KEYCODE_BACK -> false
                 else -> {
-                    // Hardware-Tastatur: erstes echtes Zeichen startet die Bearbeitung und wird uebernommen.
+                    // Hardware keyboard: first real character starts editing and is accepted.
                     val ch = event.unicodeChar
                     if (event.action == KeyEvent.ACTION_DOWN && ch != 0 &&
                         !Character.isISOControl(ch)
@@ -784,7 +783,7 @@ class MainActivity : Activity() {
                         startUrlEditing()
                         false
                     } else {
-                        // Im reinen Ansichtsmodus keine Textbearbeitung (z. B. Entf/Zeichen) zulassen.
+                        // Do not allow text editing (e.g. Del/characters) in pure view mode.
                         event.action == KeyEvent.ACTION_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
                             keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_MUTE
                     }
@@ -821,7 +820,7 @@ class MainActivity : Activity() {
         urlInput.isCursorVisible = true
         urlInput.requestFocus()
         refreshToolbarTooltip()
-        // Alte Adresse leeren, damit neue Eingaben nicht an den alten Text angehaengt werden.
+        // Clear the old address so new input is not appended to the old text.
         urlInput.setText("")
         urlInput.selectAll()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -842,7 +841,7 @@ class MainActivity : Activity() {
             urlInput.setSelection(urlInput.text.length)
         } catch (_: Exception) {
         }
-        // Abgebrochene Bearbeitung: wieder die tatsaechliche Seitenadresse anzeigen.
+        // Cancelled editing: show the actual page address again.
         if (restoreAddress) updateToolbar(forceUrl = true)
         refreshToolbarTooltip()
     }
@@ -938,9 +937,9 @@ class MainActivity : Activity() {
         val dialogShowing = shieldDialog?.isShowing == true || avDialog?.isShowing == true
         toolbar.visibility = if (toolbarVisible) View.VISIBLE else View.GONE
 
-        // Im Vollbild-CustomView und im Zeiger-Modus ist der Zeiger sichtbar, damit die
-        // Bedienelemente erreichbar sind. Im Seiten-Vollbild des Direkt-Modus wird stattdessen
-        // die native Tab-/Tastensteuerung des Frames genutzt (kein Zeiger).
+        // In fullscreen CustomView and pointer mode the pointer is visible so controls
+        // are reachable. In page fullscreen of direct mode, the frame's native
+        // Tab/key control is used instead (no pointer).
         val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
         val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive
         cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
@@ -953,7 +952,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Schutz-Dialog
+    // Protection dialog
     // ---------------------------------------------------------------------------------------
 
     private fun showShieldDialog() {
@@ -1057,7 +1056,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // A/V-Synchronitaet (Ton-Vorlauf des zweiten Audiopfads bei schneller Wiedergabe)
+    // A/V sync (audio lead of the second audio path during fast playback)
     // ---------------------------------------------------------------------------------------
 
     private fun avSyncMs(): Int =
@@ -1165,11 +1164,11 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Tooltips in der Werkzeugleiste
+    // Toolbar tooltips
     // ---------------------------------------------------------------------------------------
 
-    /** Fokussiert in der Werkzeugleiste den naechsten aktiven Nachbarn und ueberspringt
-     *  dabei deaktivierte Schaltflaechen (z. B. Lesezeichen auf lokalen Seiten). */
+    /** Focuses the next active neighbor in the toolbar, skipping disabled
+     *  buttons (e.g. bookmark on local pages). */
     private fun focusToolbarNeighbor(anchor: View, direction: Int): Boolean {
         val row = anchor.parent as? LinearLayout ?: return false
         var index = row.indexOfChild(anchor)
@@ -1275,12 +1274,12 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Tastensteuerung, Zeiger, Klicks und Scrollen
+    // Key control, pointer, clicks, and scrolling
     // ---------------------------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Farbtasten der Fernbedienung:
-        // Rot = Werkzeugleiste, Gruen = Vollbild, Gelb = Neu laden (F5), Blau = Direkt/Zeiger.
+        // Remote control color buttons:
+        // Red = toolbar, Green = fullscreen, Yellow = reload (F5), Blue = direct/pointer.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_PROG_RED -> {
@@ -1320,7 +1319,7 @@ class MainActivity : Activity() {
             }
         }
 
-        // Menue-/Such-Taste oeffnet die Werkzeugleiste immer.
+        // Menu/Search button always opens the toolbar.
         if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
             if (event.action == KeyEvent.ACTION_UP) {
                 if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
@@ -1330,7 +1329,7 @@ class MainActivity : Activity() {
             return true
         }
 
-        // In der Werkzeugleiste uebernimmt die normale Fokus-Navigation.
+        // In the toolbar, normal focus navigation takes over.
         if (toolbarVisible) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) handleBack()
@@ -1339,9 +1338,9 @@ class MainActivity : Activity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // Seiten-Vollbild im Direkt-Modus: native Fokus-/Tastensteuerung im Frame
-        // (funktioniert auch in cross-origin Playern). Links/Rechts spulen, solange der
-        // Fokus nicht in der unteren Bedienleiste liegt.
+        // Page fullscreen in direct mode: native focus/key control in the frame
+        // (also works in cross-origin players). Left/Right seeks as long as
+        // focus is not in the bottom control bar.
         if (fullscreenView == null && pageFullscreen && navMode == NavMode.DIRECT) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP,
@@ -1379,9 +1378,9 @@ class MainActivity : Activity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // Direkt-Modus ausserhalb des Seiten-Vollbilds: Steuerkreuz wandert von Element
-        // zu Element (JS-Spatial-Navigation). Im System-Vollbild eines Videos bleibt
-        // dagegen der Zeiger aktiv.
+        // Direct mode outside page fullscreen: D-pad moves from element to element
+        // (JS spatial navigation). In system fullscreen of a video, the pointer
+        // stays active instead.
         if (fullscreenView == null && navMode == NavMode.DIRECT && !pageFullscreen) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP,
@@ -1424,7 +1423,7 @@ class MainActivity : Activity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // Zeiger-Modus (oder Vollbild-Video): Steuerkreuz bewegt den virtuellen Zeiger.
+        // Pointer mode (or fullscreen video): D-pad moves the virtual pointer.
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
@@ -1457,20 +1456,19 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Tastensteuerung im Seiten-Vollbild (Fokus-/Menue-Navigation + Spulen ueber die Bruecke)
+    // Key control in page fullscreen (focus/menu navigation + seeking via the bridge)
     // ---------------------------------------------------------------------------------------
 
     /**
-     * Steuerkreuz im Seiten-Vollbild:
-     * - Offenes Menue/Dropdown (2): Pfeiltasten gehen als echte Tastenfolge an das
-     *   Menue (Eintraege wechseln, Liste scrollt automatisch mit, Links/Rechts
-     *   wechselt zwischen Untermenues).
-     * - Fokus in der unteren Bedienleiste (1): alle Richtungen wandern per
-     *   Tab-aehnlichem Fokus-Schritt von Bedienelement zu Bedienelement.
-     * - Fokussierter Zeitleisten-Slider (4): Links/Rechts spult (+/- 10 s), Hoch/Runter
-     *   wechselt das Bedienelement.
-     * - Sonst (0 = nichts fokussiert, 3 = anderes Bedienelement): Links/Rechts spult
-     *   (+/- 10 s), Hoch/Runter holt den Fokus in die Bedienelemente.
+     * D-pad in page fullscreen:
+     * - Open menu/dropdown (2): arrow keys go to the menu as a real key sequence
+     *   (change entries, list scrolls automatically, Left/Right switches submenus).
+     * - Focus in the bottom control bar (1): all directions move between controls
+     *   with a Tab-like focus step.
+     * - Focused timeline slider (4): Left/Right seeks (+/- 10 s), Up/Down changes
+     *   the control.
+     * - Otherwise (0 = nothing focused, 3 = other control): Left/Right seeks
+     *   (+/- 10 s), Up/Down moves focus into the controls.
      */
     private fun handleFullscreenPad(keyCode: Int) {
         when (fsFocusState) {
@@ -1517,7 +1515,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Schickt einen generischen Befehl an die Bruecke (fokussierter Frame bzw. alle Frames). */
+    /** Sends a generic command to the bridge (focused frame or all frames). */
     private fun sendBridgeCommand(cmd: String, dir: Int = 0, delta: Int = 0, key: String = "") {
         val js = "(function(){try{window.postMessage({__couchNavCmd:'" + cmd +
             "',dir:" + dir + ",delta:" + delta + ",key:'" + key + "'},'*');}catch(e){}})()"
@@ -1525,7 +1523,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Direktsteuerung (D-Pad-Fokusnavigation)
+    // Direct control (D-pad focus navigation)
     // ---------------------------------------------------------------------------------------
 
     private fun toggleNavMode() {
@@ -1537,8 +1535,8 @@ class MainActivity : Activity() {
             .apply()
         updateNavButton()
         hideToolbar()
-        // Im Seiten-Vollbild alten Frame-Fokus loesen, damit der Moduswechsel
-        // nicht mit einem Fokusrest aus dem Zeiger-Betrieb startet.
+        // Release old frame focus in page fullscreen so the mode switch
+        // does not start with leftover focus from pointer mode.
         if (pageFullscreen) sendBridgeCommand("resetFocus")
         syncOverlayVisibility()
         syncNavModeToPage(autoFocus = navMode == NavMode.DIRECT && !toolbarVisible)
@@ -1559,7 +1557,7 @@ class MainActivity : Activity() {
         )
     }
 
-    /** Schaltet die JS-Navigation auf den gewuenschten Modus und markiert ggf. das erste Element. */
+    /** Switches JS navigation to the desired mode and marks the first element if needed. */
     private fun syncNavModeToPage(autoFocus: Boolean) {
         val mode = if (navMode == NavMode.DIRECT) "direct" else "pointer"
         val auto = if (autoFocus) "true" else "false"
@@ -1572,7 +1570,7 @@ class MainActivity : Activity() {
         navReady = true
     }
 
-    /** Fuehrt eine Funktion von window.__tvNav aus; injiziert das Skript bei Bedarf nach. */
+    /** Executes a function of window.__tvNav; re-injects the script if needed. */
     private fun runNav(call: String) {
         val js = if (navReady) {
             "(function(){try{if(window.__tvNav){window.__tvNav." + call + ";}}catch(e){}})();"
@@ -1626,7 +1624,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Schaltet das Seiten-Vollbild fuer ein markiertes iframe/Video um (gruene Farbtaste). */
+    /** Toggles page fullscreen for a focused iframe/video (green color button). */
     private fun togglePageFullscreen() {
         if (fullscreenView != null || localPage != LocalPage.NONE) return
         webView.evaluateJavascript(
@@ -1645,10 +1643,10 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Setzt den Seiten-Vollbild-Zustand (grosses iframe/Video bildschirmfuellend) und haelt
-     * Fokus und Steuerung synchron. Im Seiten-Vollbild im Direkt-Modus uebernimmt die
-     * Bruecke die Fokus-/Menue-Navigation im Frame und das Spulen; im Zeiger-Modus bleibt
-     * der virtuelle Zeiger fuer die Bedienelemente aktiv.
+     * Sets page fullscreen state (large iframe/video filling the screen) and keeps focus
+     * and control in sync. In page fullscreen in direct mode, the bridge handles focus/menu
+     * navigation in the frame and seeking; in pointer mode, the virtual pointer remains
+     * active for the controls.
      */
     private fun setPageFullscreen(on: Boolean) {
         val changed = pageFullscreen != on
@@ -1672,8 +1670,8 @@ class MainActivity : Activity() {
     }
 
     private fun positionCursor() {
-        // Solange der Zeiger unsichtbar war, ist die View noch nicht vermessen (Breite 0);
-        // die halbe Groesse ist fest 30dp, damit der Zeigermittelpunkt exakt cursorX/Y ist.
+        // While the pointer was invisible, the view has not been measured yet (width 0);
+        // half size is fixed at 30dp so the pointer center is exactly cursorX/Y.
         val halfW = if (cursorView.width > 0) cursorView.width / 2f else dp(30f)
         val halfH = if (cursorView.height > 0) cursorView.height / 2f else dp(30f)
         cursorView.x = cursorX - halfW
@@ -1689,12 +1687,12 @@ class MainActivity : Activity() {
         var nx = (cursorX + dx).coerceIn(margin, width - margin)
         var ny = (cursorY + dy).coerceIn(margin, height - margin)
 
-        // Rand-Scrollen nur ausserhalb von Vollbildern: im Vollbild liegen die
-        // Player-Bedienelemente genau am unteren Rand und muessen erreichbar bleiben.
+        // Edge scrolling only outside fullscreen: in fullscreen the player controls
+        // lie exactly at the bottom edge and must remain reachable.
         if (!pageFullscreen && fullscreenView == null) {
             val edge = dp(64f)
             if (dy < 0f && cursorY <= edge && ny < cursorY) {
-                // Am oberen Rand weiter nach oben: Seite scrollen.
+                // Further up at the top edge: scroll the page.
                 ny = cursorY.coerceAtMost(edge)
                 scrollPage(-1)
             } else if (dy > 0f && cursorY >= height - edge && ny > cursorY) {
@@ -1729,7 +1727,7 @@ class MainActivity : Activity() {
         val screenX = cursorX + rootLocation[0]
         val screenY = cursorY + rootLocation[1]
 
-        // Der Menue-Griff ist nativ und wird hier per Trefferpruefung ausgeloest.
+        // The menu handle is native and is triggered here via a hit test.
         if (fullscreenView == null &&
             menuHandle.visibility == View.VISIBLE &&
             isPointOnView(menuHandle, screenX, screenY, dp(8f))
@@ -1753,7 +1751,7 @@ class MainActivity : Activity() {
         dispatchTap(target, touchX, touchY)
     }
 
-    /** Schickt ein echtes Touch-Down/Up-Paar an die Ziel-View (loest Klicks, Inputs, IME usw. aus). */
+    /** Sends a real touch-down/up pair to the target view (triggers clicks, inputs, IME, etc.). */
     private fun dispatchTap(target: View, touchX: Float, touchY: Float) {
         if (clickPending) return
         val downTime = SystemClock.uptimeMillis()
@@ -1804,7 +1802,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Downloads (generischer Browser)
+    // Downloads (generic browser)
     // ---------------------------------------------------------------------------------------
 
     private fun startDownload(
@@ -1852,7 +1850,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Activity-Lebenszyklus
+    // Activity lifecycle
     // ---------------------------------------------------------------------------------------
 
     private fun handleBack() {
@@ -1861,8 +1859,8 @@ class MainActivity : Activity() {
             toolbarVisible && urlEditing -> stopUrlEditing()
             toolbarVisible -> hideToolbar()
             pageFullscreen -> {
-                // Im Direkt-Modus schliesst Zurueck zuerst ein offenes Player-Menue,
-                // erst der naechste Druck verlaesst das Seiten-Vollbild.
+                // In direct mode, Back closes an open player menu first; only the
+                // next press exits page fullscreen.
                 if (navMode == NavMode.DIRECT && fsFocusState == 2) {
                     sendBridgeCommand("key", key = "Escape")
                     return
@@ -1899,7 +1897,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        // Medien im Hauptdokument pausieren, wenn die App in den Hintergrund geht.
+        // Pause media in the main document when the app goes to the background.
         webView.evaluateJavascript(
             "(function(){try{var m=document.querySelectorAll('video,audio');" +
                 "for(var i=0;i<m.length;i++){try{if(!m[i].paused)m[i].pause();}catch(e){}}}catch(e){}})();",
@@ -1976,10 +1974,10 @@ class MainActivity : Activity() {
         private val ACCENT_COLOR = Color.rgb(255, 179, 0)
 
         /**
-         * Wird vor jedem Seiten-Skript injiziert (sofern die WebView-Version das unterstuetzt):
-         *  - window.open lahmlegen (zusaetzlich zu setSupportMultipleWindows(false))
-         *  - target="_blank" bei Links und Formularen auf das gleiche Fenster umbiegen
-         *  - typische Werbe-Container ausblenden
+         * Injected before every page script (if supported by the WebView version):
+         *  - disable window.open (in addition to setSupportMultipleWindows(false))
+         *  - redirect target="_blank" on links and forms to the same window
+         *  - hide typical ad containers
          */
         private const val DOCUMENT_START_JS = """
 (function () {

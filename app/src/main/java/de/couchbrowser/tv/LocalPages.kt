@@ -5,9 +5,9 @@ import java.net.URLEncoder
 import kotlin.math.abs
 
 /**
- * Lokale Seiten (Startseite, Blockiert-Hinweis, Fehlerseite), die per loadDataWithBaseURL
- * geladen werden. Buttons sind einfache Links auf tvhome://... und werden in MainActivity
- * abgefangen - so wird keine JavaScript-Bridge benoetigt.
+ * Local pages (home page, blocked notice, error page) loaded via loadDataWithBaseURL.
+ * Buttons are simple links to tvhome://... and are intercepted in MainActivity,
+ * so no JavaScript bridge is required.
  */
 object LocalPages {
 
@@ -22,17 +22,17 @@ object LocalPages {
 
     fun renderHome(bookmarks: List<Bookmark>, blockedRequests: Int, rules: Int, enabled: Boolean): String {
         val tiles = if (bookmarks.isEmpty()) {
-            """<div class="empty">Noch keine Lesezeichen. Öffne eine Seite und tippe oben im Menü auf das Stern-Symbol, um sie hier abzulegen.</div>"""
+            """<div class="empty">No bookmarks yet. Open a page and press the star button in the top menu to save it here.</div>"""
         } else {
             bookmarks.joinToString("\n") { bookmark -> renderTile(bookmark) }
         }
 
         return """<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Couch Browser – Start</title>
+<title>Couch Browser – Home</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -115,27 +115,27 @@ object LocalPages {
 <body>
 <header>
   <h1>Couch <span>Browser</span></h1>
-  <p class="sub">Webbrowser für Android TV &amp; Google TV</p>
+  <p class="sub">Web browser for Android TV &amp; Google TV</p>
 </header>
 
 <form id="f" action="tvhome://search" method="get" onsubmit="return go();">
   <input id="q" name="q" type="text" autocomplete="off" autocapitalize="off" autocorrect="off"
-         spellcheck="false" enterkeyhint="go" placeholder="Adresse oder Suchbegriff eingeben">
-  <button type="submit">Öffnen</button>
+         spellcheck="false" enterkeyhint="go" placeholder="Enter address or search term">
+  <button type="submit">Open</button>
 </form>
 
-<div class="section">Lesezeichen <small>${bookmarks.size} gespeichert</small></div>
+<div class="section">Bookmarks <small>${bookmarks.size} saved</small></div>
 <div class="grid">
 $tiles
 </div>
 
 <footer>
-  <b>Steuerkreuz</b> springt von Element zu Element &nbsp;·&nbsp; <b>OK</b> aktiviert oder tippt an &nbsp;·&nbsp; <b>Zurück</b> eine Seite zurück<br>
-  <b>Menü- oder Such-Taste</b> öffnet Adressleiste, Lesezeichen, Schutz, A/V-Synchronität &amp; die Umschaltung zwischen Direkt- und Zeigersteuerung; fokussierte Schaltflächen zeigen oben einen Tooltip.<br>
-  <b>Farbtasten:</b> Rot = Menü &nbsp;·&nbsp; Grün = Vollbild &nbsp;·&nbsp; Gelb = Neu laden (F5) &nbsp;·&nbsp; Blau = Direkt/Zeiger<br>
-  Im Zeiger-Modus bewegt das Steuerkreuz den Zeiger; am oberen oder unteren Bildschirmrand wird gescrollt.<br>
-  Im Seiten-Vollbild eines Players schaltet Blau den Zeiger ein/aus. Im Direkt-Modus springt das Steuerkreuz Tab-ähnlich durch die Player-Bedienung; in offenen Menüs scrollt Hoch/Runter, Links/Rechts wechselt die Kategorie, OK wählt und Zurück schließt das Menü.
-  <div class="stats">Werbe- &amp; Popup-Schutz: ${if (enabled) "aktiv" else "aus"} · $rules Filterregeln · $blockedRequests Anfragen blockiert</div>
+  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
+  <b>Menu or Search button</b> opens the address bar, bookmarks, protection, A/V sync &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
+  <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = fullscreen &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
+  In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>
+  In a player's page fullscreen, Blue toggles the pointer. In direct mode, the D-pad moves through the player controls like Tab; in open menus, Up/Down scrolls, Left/Right switches categories, OK selects and Back closes the menu.
+  <div class="stats">Ad &amp; popup blocker: ${if (enabled) "on" else "off"} · $rules filter rules · $blockedRequests requests blocked</div>
 </footer>
 
 <script>
@@ -163,18 +163,18 @@ $tiles
       <span class="badge" style="background:hsl($hue, 48%, 36%)">$letter</span>
       <span class="meta"><span class="name">$title</span><span class="host">$host</span></span>
     </a>
-    <a class="del" href="tvhome://remove?u=$encoded" title="Lesezeichen entfernen">×</a>
+    <a class="del" href="tvhome://remove?u=$encoded" title="Remove bookmark">×</a>
   </div>"""
     }
 
     fun renderBlocked(host: String): String {
         val safeHost = esc(host)
         return """<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blockiert</title>
+<title>Blocked</title>
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; }
@@ -207,12 +207,12 @@ $tiles
 <body>
   <div class="card">
     <div class="mark">!</div>
-    <h1>Domain blockiert</h1>
-    <p><b>$safeHost</b> steht auf der Werbe- bzw. Tracking-Blockliste und wurde nicht geladen.</p>
-    <p class="hint">Der Schutz lässt sich im Menü unter dem Schild-Symbol vorübergehend ausschalten.</p>
+    <h1>Domain blocked</h1>
+    <p><b>$safeHost</b> is on the ad or tracking blocklist and was not loaded.</p>
+    <p class="hint">You can temporarily disable protection in the menu under the shield icon.</p>
     <div class="row">
-      <a class="btn primary" href="tvhome://back">Zurück</a>
-      <a class="btn" href="tvhome://home">Startseite</a>
+      <a class="btn primary" href="tvhome://back">Back</a>
+      <a class="btn" href="tvhome://home">Home</a>
     </div>
   </div>
 </body>
@@ -224,11 +224,11 @@ $tiles
         val safeDescription = esc(description)
         val retry = enc(failedUrl)
         return """<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seite nicht erreichbar</title>
+<title>Page not reachable</title>
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; }
@@ -261,13 +261,13 @@ $tiles
 <body>
   <div class="card">
     <div class="mark">!</div>
-    <h1>Seite nicht erreichbar</h1>
-    <p>Die Verbindung zu dieser Adresse ist fehlgeschlagen. Prüfe die Internetverbindung oder die Schreibweise.</p>
+    <h1>Page not reachable</h1>
+    <p>The connection to this address failed. Check your internet connection or the spelling.</p>
     <code>$safeUrl</code>
     <p class="hint">$safeDescription</p>
     <div class="row">
-      <a class="btn primary" href="tvhome://retry?url=$retry">Erneut versuchen</a>
-      <a class="btn" href="tvhome://home">Startseite</a>
+      <a class="btn primary" href="tvhome://retry?url=$retry">Try again</a>
+      <a class="btn" href="tvhome://home">Home</a>
     </div>
   </div>
 </body>

@@ -1,11 +1,11 @@
 package de.couchbrowser.tv
 
 /**
- * JavaScript fuer die direkte D-Pad-Steuerung ("Direkt-Modus").
+ * JavaScript for direct D-pad control ("direct mode").
  *
- * Wird per Document-Start-Script und zusaetzlich per evaluateJavascript injiziert.
- * Stellt window.__tvNav mit move(dx,dy), activate(), scrollPage(dir), setMode(mode, autoFocus) bereit.
- * Bewusst ES5-kompatibel gehalten, damit auch aeltere WebView-Versionen damit laufen.
+ * Injected via document-start script and additionally via evaluateJavascript.
+ * Provides window.__tvNav with move(dx,dy), activate(), scrollPage(dir), setMode(mode, autoFocus).
+ * Deliberately kept ES5-compatible so older WebView versions can run it too.
  */
 internal object NavScript {
 
@@ -27,14 +27,14 @@ internal object NavScript {
   var extrasDirty = true;
   var lastScan = 0;
 
-  // Seiten-Vollbild: markiertes iframe/Video fuellt den gesamten Bildschirm.
+  // Page fullscreen: focused iframe/video fills the entire screen.
   var fsEl = null;
   var fsPrevStyle = null;
   var fsTabSaved = null;
 
-  // Blendet alle fokussierbaren Elemente ausserhalb des Vollbild-Elements aus der
-  // Tab-Reihenfolge aus, damit die native Tab-Steuerung nur im Player-Frame landet
-  // und nicht durch unsichtbare Elemente der Hauptseite darunter wandert.
+  // Hides all focusable elements outside the fullscreen element from the
+  // tab order so native Tab navigation only lands in the player frame
+  // and does not wander through invisible elements of the main page below.
   function disableBackgroundTabbables(el) {
     restoreBackgroundTabbables();
     var saved = [];
@@ -69,8 +69,8 @@ internal object NavScript {
     }
   }
 
-  // Meldet den Vollbild-Zustand an die App (wird von MainActivity.onConsoleMessage gelesen),
-  // damit Zeiger-/Tastensteuerung und Seiten-Vollbild immer synchron sind.
+  // Reports the fullscreen state to the app (read by MainActivity.onConsoleMessage)
+  // so pointer/key control and page fullscreen always stay in sync.
   function notifyFs(on) {
     try { console.log('__tvNavFs:' + (on ? '1' : '0')); } catch (e) {}
   }
@@ -100,7 +100,7 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Styles und Menue-Knopf
+  // Styles and menu button
   // ---------------------------------------------------------------------------------------
 
   function installStyle() {
@@ -113,14 +113,14 @@ internal object NavScript {
     try { (document.head || document.documentElement).appendChild(styleEl); } catch (e) {}
   }
 
-  // Kein schwebendes Burger-Menue mehr auf Webseiten: die Werkzeugleiste wird ueber die
-  // Menue-Taste oder die rote Farbtaste geoeffnet.
+  // No floating burger menu on web pages anymore: the toolbar is opened via the
+  // Menu button or the red color button.
   function ensureMenu() {
     return null;
   }
 
   // ---------------------------------------------------------------------------------------
-  // Kandidaten sammeln
+  // Collect candidates
   // ---------------------------------------------------------------------------------------
 
   function baseElements() {
@@ -183,7 +183,7 @@ internal object NavScript {
   function isCandidateVisible(el) {
     if (!isConn(el)) return false;
     if (el.disabled) return false;
-    // Vom Schutz ausgeblendete Overlays und Werbe-/Bait-Elemente nicht anvisieren.
+    // Do not target overlays or ad/bait elements hidden by protection.
     try {
       if (window.__couchShield) {
         if (window.__couchShield.isHidden && window.__couchShield.isHidden(el)) return false;
@@ -219,7 +219,7 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Auswahl und Fokus-Ring
+  // Selection and focus ring
   // ---------------------------------------------------------------------------------------
 
   function setRing(el) {
@@ -263,7 +263,7 @@ internal object NavScript {
       try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
     }
     ensureVisible(el);
-    // Erst nach dem Scrollen merken, damit die Koordinaten zur aktuellen Viewport-Position passen.
+    // Remember only after scrolling so coordinates match the current viewport position.
     var selectedRect = rectOf(el);
     if (selectedRect) {
       lastRect = {
@@ -277,8 +277,8 @@ internal object NavScript {
     updateFrameBox();
   }
 
-  // iframes zeichnen den Outline-Ring in WebView nicht sichtbar ueber ihrem Inhalt.
-  // Deshalb liegt fuer den Fall eines markierten iframes ein eigener Rahmen darueber.
+  // iframes do not visibly draw the outline ring over their content in WebView.
+  // Therefore a separate frame is layered on top when an iframe is focused.
   var frameBox = null;
 
   function ensureFrameBox() {
@@ -313,7 +313,7 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Seiten-Vollbild fuer iframes und Videos
+  // Page fullscreen for iframes and videos
   // ---------------------------------------------------------------------------------------
 
   function enterFullscreen(el) {
@@ -343,8 +343,8 @@ internal object NavScript {
       try { exitFullscreen(); } catch (e2) {}
       return false;
     }
-    // Fokus eindeutig auf das Vollbild-Element legen, damit OK nie ein Element der
-    // darunterliegenden Hauptseite aktiviert.
+    // Put focus unambiguously on the fullscreen element so OK never activates an
+    // element of the main page underneath.
     if (current && current !== el) clearRing(current);
     current = el;
     setRing(el);
@@ -429,8 +429,8 @@ internal object NavScript {
     return enterFullscreen(target) ? 'on' : 'none';
   }
 
-  // iframes generisch mit Fullscreen-/Autoplay-Rechten ausstatten, damit auch die
-  // Fullscreen-Schaltflaeche eines eingebetteten Players funktioniert.
+  // Generically grant iframes fullscreen/autoplay permissions so the fullscreen
+  // button of an embedded player works as well.
   function patchFrameAttrs() {
     try {
       var frames = document.querySelectorAll('iframe');
@@ -452,8 +452,8 @@ internal object NavScript {
     updateFrameBox();
     try {
       var ae = document.activeElement;
-      // Im Seiten-Vollbild bleibt das fokussierte iframe aktiv, damit die Bruecke
-      // ihre Befehle nach einem Zeiger-/Direkt-Wechsel weiterhin dorthin leitet.
+      // In page fullscreen the focused iframe remains active so the bridge
+      // keeps routing its commands there after a pointer/direct switch.
       if (fsEl && ae === fsEl) return;
       if (ae && ae !== document.body && ae !== document.documentElement && ae.blur) ae.blur();
     } catch (e) {}
@@ -509,11 +509,11 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Fokus-Rettung, wenn das markierte Element verschwindet/ausgeblendet wird
-  // (z. B. Play-Button der Seite wird nach dem Klick durch den Player-iframe ersetzt).
+  // Focus recovery when the focused element disappears/is hidden
+  // (e.g. the page's play button is replaced by the player iframe after a click).
   // ---------------------------------------------------------------------------------------
 
-  /** Letzte bekannte Position des markierten Elements, umgerechnet auf die aktuelle Scroll-Lage. */
+  /** Last known position of the focused element, converted to the current scroll position. */
   function anchorRect() {
     if (!lastRect) return null;
     var sx = window.scrollX || window.pageXOffset || 0;
@@ -534,8 +534,8 @@ internal object NavScript {
   }
 
   /**
-   * Waehlt den besten Ersatzkandidaten fuer ein verschwundenes Element: bevorzugt, was die
-   * alte Position ueberdeckt (z. B. iframe an Stelle des Play-Buttons), sonst das naechste Element.
+   * Selects the best replacement candidate for a vanished element: prefers whatever covers
+   * the old position (e.g. iframe in place of the play button), otherwise the nearest element.
    */
   function pickReplacement(list) {
     var anchor = anchorRect();
@@ -564,10 +564,10 @@ internal object NavScript {
     return best;
   }
 
-  /** Wird periodisch aufgerufen: reagiert, wenn das markierte Element unsichtbar/entfernt wurde. */
+  /** Called periodically: reacts when the focused element became invisible/removed. */
   function watchFocus() {
     if (fsEl) {
-      // Vollbild-Element wurde von der Seite entfernt/ersetzt: Vollbild sauber beenden.
+      // Fullscreen element was removed/replaced by the page: cleanly exit fullscreen.
       if (!isConn(fsEl)) exitFullscreen();
       watchMisses = 0;
       return;
@@ -577,7 +577,7 @@ internal object NavScript {
     if (!current) { watchMisses = 0; return; }
     if (isCandidateVisible(current)) { watchMisses = 0; return; }
     watchMisses++;
-    // Ein paar Durchlaeufe warten, damit kurze Animationen/Umbrueche keinen Fokus-Sprung ausloesen.
+    // Wait a few cycles so brief animations/layout changes do not cause a focus jump.
     if (watchMisses < 3) return;
     watchMisses = 0;
     var old = current;
@@ -588,7 +588,7 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Raeumliche Navigation
+  // Spatial navigation
   // ---------------------------------------------------------------------------------------
 
   function overlapLen(a1, a2, b1, b2) {
@@ -678,7 +678,7 @@ internal object NavScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Oeffentliche API
+  // Public API
   // ---------------------------------------------------------------------------------------
 
   function move(dx, dy) {
@@ -697,8 +697,8 @@ internal object NavScript {
       if (!curRect) { clearRing(current); current = null; }
     }
     if (!curRect) {
-      // Fokus-Element wurde entfernt/ersetzt (z. B. Play-Button -> iframe): von der letzten
-      // Position aus in die gedrueckte Richtung weitergehen statt oben links neu zu starten.
+      // Focused element was removed/replaced (e.g. play button -> iframe): continue from the
+      // last position in the pressed direction instead of restarting at the top left.
       var anchor = anchorRect();
       var afterRemoval = anchor ? pickInDirection(anchor, list, dir) : null;
       if (afterRemoval) {
@@ -728,8 +728,8 @@ internal object NavScript {
     if (MODE !== 'direct') return '';
     installStyle();
     ensureMenu();
-    // Im Seiten-Vollbild ist immer das Vollbild-Element das Ziel (nie ein Element der
-    // Hauptseite darunter): Mitte antippen.
+    // In page fullscreen the fullscreen element is always the target (never an element of
+    // the main page underneath): tap the center.
     if (fsEl && isConn(fsEl)) {
       if (current !== fsEl) {
         if (current) clearRing(current);
@@ -746,8 +746,8 @@ internal object NavScript {
       }
     }
     if (!found) {
-      // Element ist verschwunden/ausgeblendet (z. B. Play-Button -> geladener Player-iframe):
-      // Ersatz an der letzten Position uebernehmen und direkt antippen.
+      // Element vanished/hidden (e.g. play button -> loaded player iframe):
+      // adopt the replacement at the last position and tap it directly.
       var rep = pickReplacement(list);
       if (rep) {
         if (current) { try { clearRing(current); } catch (e) {} }
@@ -760,7 +760,7 @@ internal object NavScript {
     }
     var el = current;
     if (el === menuHost) return 'menu';
-    // Grosse iframes/Videos (z. B. Player) beim Aktivieren direkt bildschirmfuellend zeigen.
+    // Show large iframes/videos (e.g. player) full screen immediately on activation.
     var enteredFs = false;
     if (!fsEl && el && (el.tagName === 'IFRAME' || el.tagName === 'VIDEO')) {
       var fr = rectOf(el);

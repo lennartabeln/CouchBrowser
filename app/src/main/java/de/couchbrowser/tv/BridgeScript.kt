@@ -1,17 +1,17 @@
 package de.couchbrowser.tv
 
 /**
- * Generischer Brueckenskript, der per Document-Start-Script in jedem Frame laeuft
- * (auch in cross-origin iframes eingebetteter Player).
+ * Generic bridge script that runs in every frame via document-start script
+ * (including in cross-origin iframes of embedded players).
  *
- * - Meldet der App den Fokus-Zustand innerhalb des Frames per Konsolen-Marker:
- *   0 = kein Bedienelement, 1 = Bedienelement in der unteren Leiste,
- *   2 = offenes Menue/Dropdown, 3 = sonstiges Bedienelement, 4 = Zeitleisten-Slider.
- * - Fuehrt generische Befehle der App aus (Fokus-Schritt wie Tab, Menue-Tasten,
- *   Aktivieren, Spulen, Play/Pause) und leitet sie an den fokussierten bzw.
- *   verschachtelte Frames weiter.
- * - Zeichnet bei Tastatur-Navigation einen sichtbaren Fokusrahmen um das aktive
- *   Element, auch wenn der Player selbst keinen eigenen Fokus-Stil mitbringt.
+ * - Reports focus state within the frame to the app via console markers:
+ *   0 = no control, 1 = control in the bottom bar,
+ *   2 = open menu/dropdown, 3 = other control, 4 = timeline slider.
+ * - Executes generic app commands (focus step like Tab, menu keys,
+ *   activate, seek, play/pause) and forwards them to the focused or
+ *   nested frames.
+ * - Draws a visible focus outline around the active element during
+ *   keyboard navigation, even if the player itself has no custom focus style.
  */
 internal object BridgeScript {
     const val FOCUS_MARKER = "__couchNavFocus:"
@@ -89,8 +89,8 @@ internal object BridgeScript {
   function routeToFullscreenChild(msg) {
     try {
       var a = document.activeElement;
-      // Nur wenn in diesem Dokument selbst nichts fokussiert ist, an das
-      // Seiten-Vollbild-iframe weiterreichen (z. B. nach einem Moduswechsel).
+      // Only when nothing in this document itself is focused, forward to the
+      // page-fullscreen iframe (e.g. after a mode switch).
       if (a && a !== document.body && a !== document.documentElement) return false;
       var byId = document.querySelector('[data-tv-fullscreen="1"]');
       var fs = byId;
@@ -202,7 +202,7 @@ internal object BridgeScript {
       if (ti !== null && Number(ti) < 0) continue;
       var tag = (e.tagName || '').toLowerCase();
       if (tag === 'input' && e.type === 'hidden') continue;
-      // Grosse, nicht-interaktive Container (z. B. der Player-Rahmen selbst) ueberspringen.
+      // Skip large, non-interactive containers (e.g. the player frame itself).
       if (!isControlElement(e)) {
         try {
           var rr = e.getBoundingClientRect();
@@ -233,8 +233,8 @@ internal object BridgeScript {
     } catch (e) {}
   }
 
-  // Loest die gleiche Aktivitaet aus wie ein natives Druecken der Tab-Taste:
-  // Player blenden ihre Bedienleiste ein und aktivieren ihren Tastatur-Fokus-Stil.
+  // Triggers the same activity as a native Tab key press:
+  // players show their control bar and enable their keyboard focus style.
   function emulateTabActivity() {
     var t = keyboardTarget();
     if (!t) return;
@@ -261,13 +261,13 @@ internal object BridgeScript {
 
   function focusStep(dir) {
     if (pendingFocusTimer) {
-      // Waehrend die Bedienleiste noch einblendet, nur die Richtung vormerken.
+      // While the control bar is still appearing, only remember the direction.
       pendingFocusDir = dir;
       return true;
     }
     if (focusStepOnce(dir)) return true;
-    // Die Bedienleiste wird nach dem Tab-Impuls erst im naechsten Frame sichtbar
-    // (CSS-Transition). Deshalb kurz warten und den Schritt dann erneut versuchen.
+    // After the Tab pulse, the control bar only becomes visible in the next frame
+    // (CSS transition). So wait briefly and retry the step.
     pendingFocusDir = dir;
     var attempts = 0;
     function retry() {
@@ -318,8 +318,8 @@ internal object BridgeScript {
     }
   }
 
-  // Schickt eine echte Tastenfolge (keydown+keyup) an das fokussierte Element, damit
-  // Menues ihre eigene Tastatur-Navigation inkl. Auto-Scroll ausfuehren.
+  // Sends a real key sequence (keydown+keyup) to the focused element so
+  // menus run their own keyboard navigation including auto-scroll.
   function sendKey(key) {
     var info = keyInfo(key);
     if (!info) return false;
@@ -345,8 +345,8 @@ internal object BridgeScript {
     try { role = (a.getAttribute('role') || '').toLowerCase(); } catch (e) {}
     if (role === 'slider') return false;
     if (!isVisible(a)) return false;
-    // Klick mit echten Koordinaten in der Elementmitte senden: manche Player
-    // ignorieren programmatische Klicks ohne Position (pageX/pageY == 0).
+    // Send a click with real coordinates at the element center: some players
+    // ignore programmatic clicks without position (pageX/pageY == 0).
     try {
       var r = a.getBoundingClientRect();
       var x = r.left + r.width / 2;
@@ -368,8 +368,8 @@ internal object BridgeScript {
     clearRing();
     try {
       var a = document.activeElement;
-      // Ein offenes Menue/Dropdown vor dem Fokus-Reset schliessen, damit es nach
-      // einem Moduswechsel nicht ohne Fokus und ohne Tastatursteuerung offen bleibt.
+      // Close an open menu/dropdown before the focus reset so it does not stay
+      // open without focus or keyboard control after a mode switch.
       if (a && a !== document.body && a !== document.documentElement && inMenuContext(a)) {
         var kt = keyboardTarget();
         dispatchSyntheticKey(kt, 'keydown', 'Escape', 'Escape', 27);
@@ -417,8 +417,8 @@ internal object BridgeScript {
       return;
     }
     if (cmd === 'resetFocus') {
-      // Liegt der Fokus im Top-Frame auf dem Vollbild-iframe, den Reset dorthin
-      // weiterreichen, damit der iframe-Fokus selbst erhalten bleibt.
+      // If focus in the top frame is on the fullscreen iframe, forward the reset
+      // there so the iframe keeps its own focus.
       if (routeToChild(msg)) return;
       resetFocus();
       return;
@@ -444,8 +444,8 @@ internal object BridgeScript {
         }
       }
     } catch (e) {}
-    // Offenes Overlay-Menue: naher Vorfahr (z. B. die Menue-Leiste) enthaelt ein
-    // sichtbares Menu/Listbox. Bei geschlossenem Menue ist dieses nicht sichtbar.
+    // Open overlay menu: a close ancestor (e.g. the menu bar) contains a
+    // visible menu/listbox. When the menu is closed, this is not visible.
     try {
       var node = a.parentElement, depth = 0;
       while (node && node !== document.body && node !== document.documentElement && depth < 6) {
@@ -466,14 +466,14 @@ internal object BridgeScript {
       var a = document.activeElement;
       if (!a || a === document.body || a === document.documentElement) return 0;
       var tag = (a.tagName || '').toLowerCase();
-      // Fokus liegt auf einem Unterframe: der meldet seinen Fokus selbst.
+      // Focus is on a child frame: it reports its own focus.
       if (tag === 'iframe' || tag === 'frame') return -1;
       var r = a.getBoundingClientRect();
       if (!r || r.width <= 0 || r.height <= 0) return 0;
       var vw = window.innerWidth || 1;
       var vh = window.innerHeight || 1;
-      // Grosse, nicht-interaktive Container (z. B. der Player-Rahmen) gelten als
-      // "kein Bedienelement fokussiert".
+      // Large, non-interactive containers (e.g. the player frame) count as
+      // "no control focused".
       if (!isControlElement(a) && (r.width * r.height) >= (vw * vh * 0.4)) return 0;
       if (inMenuContext(a)) return 2;
       var role = '';

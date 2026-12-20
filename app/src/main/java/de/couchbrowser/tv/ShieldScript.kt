@@ -1,15 +1,15 @@
 package de.couchbrowser.tv
 
 /**
- * Laufzeit-Schutz gegen Anti-Adblock-Erkennung ("Stealth"-Modus).
+ * Runtime protection against anti-adblock detection ("stealth" mode).
  *
- * Wird per Document-Start-Script vor den Seiten-Skripten injiziert. Generisch, ohne Bezug
- * auf einzelne Webseiten:
- *  - typische Werbe-/Bait-Elemente melden gegenueber Detektoren sichtbare Groessen
- *  - window.open, getComputedStyle & Co. sehen fuer Detektoren wie unveraenderte Browser-APIs aus
- *  - bekannte Werbe-Skript-Globals werden vorbelegt
- *  - Overlay-Hinweise wie "Adblocker erkannt / nicht erlaubt" werden ausgeblendet,
- *    ohne den Rest der Seite zu veraendern
+ * Injected via document-start script before page scripts. Generic, with no reference
+ * to individual websites:
+ *  - typical ad/bait elements report visible dimensions to detectors
+ *  - window.open, getComputedStyle & co. look like unmodified browser APIs to detectors
+ *  - known ad script globals are pre-populated
+ *  - overlay notices such as "Adblocker detected / not allowed" are hidden
+ *    without changing the rest of the page
  */
 internal object ShieldScript {
 
@@ -21,7 +21,7 @@ internal object ShieldScript {
   var doc = document;
 
   // ---------------------------------------------------------------------------------------
-  // Native aussehende Wrapper (Function.prototype.toString)
+  // Native-looking wrappers (Function.prototype.toString)
   // ---------------------------------------------------------------------------------------
   var origToString = Function.prototype.toString;
   var fakeNative = new WeakMap();
@@ -47,13 +47,13 @@ internal object ShieldScript {
     Function.prototype.toString = toStringPatched;
   } catch (e) {}
 
-  // window.open bleibt ein Popup-Blocker, sieht aber wie die native Funktion aus.
+  // window.open remains a popup blocker but looks like the native function.
   try {
     win.open = disguise(function open() { return null; }, 'open');
   } catch (e) {}
 
   // ---------------------------------------------------------------------------------------
-  // Bekannte Globals, deren Fehlen als Adblocker gewertet wird
+  // Known globals whose absence is treated as an adblocker
   // ---------------------------------------------------------------------------------------
   function defineLazy(name, value) {
     try {
@@ -69,8 +69,8 @@ internal object ShieldScript {
   defineLazy('canRunAds', true);
   defineLazy('google_ad_status', 1);
 
-  // Manche Seiten werten fehlendes google.ima (IMA-SDK nicht geladen/blockiert) als Adblocker.
-  // Neutraler Platzhalter; ein spaeter nachgeladenes echtes SDK ueberschreibt ihn per Setter.
+  // Some pages treat missing google.ima (IMA SDK not loaded/blocked) as an adblocker.
+  // Neutral placeholder; a real SDK loaded later overwrites it via setter.
   try {
     if (typeof win.google !== 'object' || win.google === null) win.google = {};
     if (!Object.prototype.hasOwnProperty.call(win.google, 'ima')) {
@@ -97,7 +97,7 @@ internal object ShieldScript {
   } catch (e) {}
 
   // ---------------------------------------------------------------------------------------
-  // Bait-Elemente (typische Werbe-Platzhalter, die Detektoren auf Sichtbarkeit pruefen)
+  // Bait elements (typical ad placeholders that detectors check for visibility)
   // ---------------------------------------------------------------------------------------
   var BAIT_SELECTOR = [
     'ins.adsbygoogle', '.adsbygoogle', '.adsbox', '.ads-box', '.adbox',
@@ -189,7 +189,7 @@ internal object ShieldScript {
     } catch (e) {}
   }
 
-  // getComputedStyle liefert fuer Bait-Elemente sichtbare Werte.
+  // getComputedStyle returns visible values for bait elements.
   try {
     var origGCS = win.getComputedStyle;
     if (typeof origGCS === 'function' && typeof win.Proxy === 'function') {
@@ -246,7 +246,7 @@ internal object ShieldScript {
   } catch (e) {}
 
   // ---------------------------------------------------------------------------------------
-  // Anti-Adblock-Hinweise (Overlays) ausblenden
+  // Hide anti-adblock notices (overlays)
   // ---------------------------------------------------------------------------------------
   var TEXT_RE = /(ad[\s\-_]*block(?:er|ers|ing|s)?|werbe[\s\-_]*block(?:er|ers)?|blockadblock|adblockdetect(?:or|ion)?|(?:disable|deactivate|turn\s+off|deaktiviere)[^.]{0,40}(?:ad[\s\-_]?block|werbe[\s\-_]?block)|(?:ad[\s\-_]?block|werbe[\s\-_]?block)[^.]{0,40}(?:not\s+allowed|detected|enabled|active|erkannt|nicht\s+erlaubt|aktiv))/i;
 
@@ -303,7 +303,7 @@ internal object ShieldScript {
     if (!el || attr(el, 'data-couch-suppressed') === '1') return;
     hideEl(el);
 
-    // Zugehoerige, textlose Backdrop-/Overlay-Geschwister mit ausblenden.
+    // Also hide associated textless backdrop/overlay siblings.
     try {
       var parent = el.parentElement;
       if (parent) {
@@ -327,7 +327,7 @@ internal object ShieldScript {
       }
     } catch (e) {}
 
-    // Scroll-Sperre der Seite loesen.
+    // Release the page scroll lock.
     try {
       var html = doc.documentElement;
       var body = doc.body;
@@ -419,7 +419,7 @@ internal object ShieldScript {
   }
 
   // ---------------------------------------------------------------------------------------
-  // Beobachtung neuer / veraenderter Knoten
+  // Observe new / changed nodes
   // ---------------------------------------------------------------------------------------
   var pending = [];
   var scheduled = false;

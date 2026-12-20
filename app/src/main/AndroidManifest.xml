@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
-    <!-- Laueft auf Android TV / Google TV, ist aber nicht auf Geraete mit Touchscreen beschraenkt. -->
+    <!-- Runs on Android TV / Google TV, but is not limited to devices with a touchscreen. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
@@ -22,8 +22,8 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
 
-        <!-- Landscape ist fuer die TV-App bewusst festgelegt; enableOnBackInvokedCallback
-             greift erst ab API 33 und wird auf aelteren Versionen ignoriert. -->
+        <!-- Landscape is intentionally fixed for the TV app; enableOnBackInvokedCallback
+             only takes effect from API 33 and is ignored on older versions. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale"

@@ -8,11 +8,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Domainbasierter Werbe- und Tracking-Blocker.
+ * Domain-based ad and tracking blocker.
  *
- * Regeln liegen als Hosts-Datei oder einfache Domainliste vor (eine Domain pro Zeile).
- * Eingebaut ist eine kompakte Liste in assets/blocklist.txt; ueber die Oberflaeche kann
- * zusaetzlich eine grosse Hosts-Liste (AdAway, Fallback StevenBlack) heruntergeladen werden.
+ * Rules are provided as a hosts file or a simple domain list (one domain per line).
+ * A compact list is built into assets/blocklist.txt; via the UI an additional
+ * large hosts list (AdAway, fallback StevenBlack) can be downloaded.
  */
 class AdBlocker(private val context: Context) {
 
@@ -44,13 +44,13 @@ class AdBlocker(private val context: Context) {
         prefs.edit().putBoolean(KEY_ENABLED, value).apply()
     }
 
-    /** Laedt die eingebaute Liste und die heruntergeladenen Zusatzregeln neu. */
+    /** Reloads the built-in list and the downloaded additional rules. */
     fun reload() {
         val all = HashSet<String>(8192)
         try {
             context.assets.open("blocklist.txt").bufferedReader().useLines { parse(it, all) }
         } catch (_: Exception) {
-            // Ohne eingebaute Liste laeuft der Blocker mit den Zusatzregeln weiter.
+            // Without the built-in list, the blocker continues with the additional rules.
         }
         try {
             val file = File(context.filesDir, USER_FILE)
@@ -75,8 +75,8 @@ class AdBlocker(private val context: Context) {
     }
 
     /**
-     * Laedt eine Hosts-Liste aus dem Netz und ersetzt die gespeicherten Zusatzregeln.
-     * Blockierend - in einem Hintergrund-Thread aufrufen.
+     * Downloads a hosts list from the network and replaces the stored additional rules.
+     * Blocking - call from a background thread.
      */
     fun updateFromNetwork(): UpdateResult {
         var lastError: String? = null
@@ -88,7 +88,7 @@ class AdBlocker(private val context: Context) {
                 val parsed = HashSet<String>()
                 parse(text.lineSequence(), parsed)
                 if (parsed.size < 100) {
-                    lastError = "Liste von $url war unbrauchbar"
+                    lastError = "List from $url was unusable"
                     continue
                 }
                 merged.addAll(parsed)
@@ -99,7 +99,7 @@ class AdBlocker(private val context: Context) {
         }
 
         if (merged.isEmpty()) {
-            return UpdateResult(false, 0, ruleCount, lastError ?: "Unbekannter Fehler")
+            return UpdateResult(false, 0, ruleCount, lastError ?: "Unknown error")
         }
 
         return try {
@@ -161,7 +161,7 @@ class AdBlocker(private val context: Context) {
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
-                    if (total > limit) throw IOException("Liste ist zu gross")
+                    if (total > limit) throw IOException("List is too large")
                     out.write(buffer, 0, read)
                 }
                 out.toByteArray()

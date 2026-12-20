@@ -8,8 +8,8 @@ import android.util.AttributeSet
 import android.view.View
 
 /**
- * Zeichnet den virtuellen Zeiger, der mit dem Steuerkreuz der Fernbedienung bewegt wird.
- * Der Mittelpunkt der View ist der Klickpunkt.
+ * Draws the virtual pointer moved with the remote control D-pad.
+ * The center of the view is the click point.
  */
 class CursorView @JvmOverloads constructor(
     context: Context,
