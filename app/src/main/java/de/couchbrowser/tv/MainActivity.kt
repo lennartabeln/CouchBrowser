@@ -280,7 +280,14 @@ class MainActivity : Activity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             progressBar.visibility = View.GONE
-            val finishedUrl = view.url ?: url ?: currentUrl
+            // loadDataWithBaseURL reports view.url as "about:blank"; the callback
+            // url carries the actual base URL for local pages.
+            val viewUrl = view.url
+            val finishedUrl = when {
+                !url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true) -> url
+                !viewUrl.isNullOrBlank() && !viewUrl.equals("about:blank", ignoreCase = true) -> viewUrl
+                else -> currentUrl
+            }
             currentUrl = finishedUrl
             localPage = classify(finishedUrl)
             if (localPage == LocalPage.HOME) {
