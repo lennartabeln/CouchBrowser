@@ -656,6 +656,24 @@ internal object BridgeScript {
     } catch (e) {}
   }
 
+  function hasLargePlayingVideo() {
+    try {
+      var vw = window.innerWidth || 1;
+      var vh = window.innerHeight || 1;
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        var v = vs[i];
+        if (!v || v.paused || v.ended || v.readyState <= 0) continue;
+        var r = v.getBoundingClientRect();
+        if (!r || r.width <= 0 || r.height <= 0) continue;
+        var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+        var h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        if ((w * h) >= (vw * vh * 0.3)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function idleTick() {
     try {
       if (Date.now() - lastActivityAt < IDLE_BLUR_MS) return;
@@ -676,7 +694,7 @@ internal object BridgeScript {
       }
       if (hasFocus) return;
       if (lastLeaveActivity === lastActivityAt) return;
-      if (!hasPlayingVideo()) return;
+      if (!hasLargePlayingVideo()) return;
       lastLeaveActivity = lastActivityAt;
       dispatchIdleLeave();
     } catch (e) {}
