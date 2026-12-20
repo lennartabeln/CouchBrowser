@@ -185,7 +185,7 @@ class AdBlocker(private val context: Context) {
         const val KEY_ENABLED = "adblock_enabled"
         const val USER_FILE = "filter_hosts.txt"
         const val KEY_LAST_UPDATE = "adblock_last_update"
-        const val UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
+        const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
 
         private val FILTER_URLS = listOf(
             "https://adaway.org/hosts.txt",

@@ -191,7 +191,7 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 - The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
   (fallback: `StevenBlack/hosts`) and stores the rules in `filesDir/filter_hosts.txt`. The
   same update runs automatically in the background at app start when protection is enabled
-  and the last successful update is missing or older than 7 days. The built-in list always
+  and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
 - Anti-adblock and player detection logic is intentionally generic (no site- or
   domain-specific rules).
