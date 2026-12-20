@@ -182,14 +182,37 @@ internal object BridgeScript {
     return toggleVideo(bestVideo());
   }
 
-  // When a muted video is playing and the user presses OK without a focused
-  // control, unmute it instead of pausing (players often show an overlay such
-  // as "Click to Unmute" that is not reachable as a regular tab stop).
+  function hasVisibleUnmuteOverlay() {
+    try {
+      var els = document.querySelectorAll('[role="button"],button,[onclick],[aria-label],[title]');
+      var vw = window.innerWidth || 1;
+      var vh = window.innerHeight || 1;
+      for (var i = 0; i < els.length && i < 200; i++) {
+        var e = els[i];
+        if (!isVisible(e)) continue;
+        var r = e.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) continue;
+        if ((r.width * r.height) > vw * vh * 0.35) continue;
+        // Ignore controls in the bottom control bar.
+        if ((r.top + r.height / 2) > vh * 0.72) continue;
+        var label = ((e.getAttribute('aria-label') || '') + ' ' +
+          (e.getAttribute('title') || '') + ' ' +
+          (e.textContent || '').trim().slice(0, 120)).toLowerCase();
+        if (/(unmute|un-mute|sound|audio|stumm|ton|mute)/.test(label)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // When a muted video is playing, a visible unmute affordance is shown, and
+  // the user presses OK without a focused control, unmute it instead of
+  // pausing (players often show an overlay such as "Click to Unmute" that is
+  // not reachable as a regular tab stop).
   function unmuteBestIfNeeded() {
     try {
       var v = bestVideo();
       if (!v) return false;
-      if (v.muted && !v.paused && !v.ended) {
+      if (v.muted && !v.paused && !v.ended && hasVisibleUnmuteOverlay()) {
         v.muted = false;
         try { if (v.volume === 0) v.volume = 1; } catch (e) {}
         return true;
@@ -253,13 +276,12 @@ internal object BridgeScript {
       }
       var tag = (e.tagName || '').toLowerCase();
       if (tag === 'input' && e.type === 'hidden') continue;
-      // Skip large, non-interactive containers (e.g. the player frame itself).
-      if (!isControlElement(e)) {
-        try {
-          var rr = e.getBoundingClientRect();
-          if ((rr.width * rr.height) >= (vw * vh * 0.4)) continue;
-        } catch (x) {}
-      }
+      // Skip large containers/overlays (e.g. the player frame or a full-screen
+      // click layer) even if they carry an interactive role.
+      try {
+        var rr = e.getBoundingClientRect();
+        if ((rr.width * rr.height) >= (vw * vh * 0.4)) continue;
+      } catch (x) {}
       if (!isVisible(e)) continue;
       out.push(e);
     }
