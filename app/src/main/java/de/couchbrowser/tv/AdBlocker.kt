@@ -14,7 +14,9 @@ import java.net.URL
  * A compact list is built into assets/blocklist.txt; via the UI an additional
  * large hosts list (AdAway, fallback StevenBlack) can be downloaded.
  */
-class AdBlocker(private val context: Context) {
+class AdBlocker(context: Context) {
+
+    private val context: Context = context.applicationContext ?: context
 
     data class UpdateResult(
         val ok: Boolean,
