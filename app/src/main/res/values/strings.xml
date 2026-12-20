@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Couch Browser</string>
+
+    <string name="cd_back">Zurück</string>
+    <string name="cd_forward">Vorwärts</string>
+    <string name="cd_reload">Neu laden</string>
+    <string name="cd_home">Startseite</string>
+    <string name="cd_bookmark_add">Als Lesezeichen speichern</string>
+    <string name="cd_bookmark_remove">Lesezeichen entfernen</string>
+    <string name="cd_shield">Werbe- und Popup-Schutz</string>
+    <string name="cd_av_sync">A/V-Synchronität anpassen</string>
+    <string name="cd_close">Menü schließen</string>
+    <string name="av_sync_title">A/V-Synchronität</string>
+    <string name="av_sync_info">Ton-Vorlauf: %1$d ms\n\nBei schneller Wiedergabe wird der Ton über einen zweiten Audiopfad um diesen Betrag voraus gespielt (einstellbar bis 3000 ms, wirkt sofort). Erhöhen, wenn der Ton hinter dem Bild herläuft; verringern, wenn er zu früh kommt. Standard: 200 ms.</string>
+    <string name="av_sync_reset">Standard (200 ms)</string>
+    <string name="cd_menu">Menü öffnen</string>
+    <string name="url_hint">Adresse oder Suchbegriff</string>
+    <string name="tip_back">Zurück zur vorherigen Seite</string>
+    <string name="tip_forward">Vorwärts zur nächsten Seite</string>
+    <string name="tip_reload">Seite neu laden (Gelbe Farbtaste / F5)</string>
+    <string name="tip_home">Startseite öffnen</string>
+    <string name="tip_url">Adresse oder Suchbegriff – OK zum Bearbeiten</string>
+    <string name="tip_url_edit">Adresse eingeben – Enter lädt die Seite</string>
+    <string name="tip_bookmark_add">Als Lesezeichen speichern</string>
+    <string name="tip_bookmark_remove">Lesezeichen entfernen</string>
+    <string name="tip_shield">Werbe- und Popup-Schutz</string>
+    <string name="tip_sync">A/V-Synchronität (Ton-Vorlauf bei schneller Wiedergabe)</string>
+    <string name="tip_nav_direct">Steuerung: Direkt (Steuerkreuz) – OK schaltet auf Zeiger</string>
+    <string name="tip_nav_pointer">Steuerung: Zeiger – OK schaltet auf Direkt</string>
+    <string name="tip_close">Werkzeugleiste schließen</string>
+
+    <string name="shield_title">Werbe- &amp; Popup-Schutz</string>
+    <string name="shield_block_ads">Werbe- und Tracking-Domains blockieren</string>
+    <plurals name="shield_info">
+        <item quantity="one">Aktiv: %1$d Filterregel\nSeit App-Start blockiert: %2$d\nPopups (window.open / target=_blank): blockiert\nAnti-Adblock-Erkennung: unterdrückt</item>
+        <item quantity="other">Aktiv: %1$d Filterregeln\nSeit App-Start blockiert: %2$d\nPopups (window.open / target=_blank): blockiert\nAnti-Adblock-Erkennung: unterdrückt</item>
+    </plurals>
+    <string name="shield_update">Filter aktualisieren</string>
+    <string name="shield_updating">Filter werden aktualisiert…</string>
+    <string name="shield_close">Schließen</string>
+    <plurals name="shield_update_ok">
+        <item quantity="one">%1$d Regel aus dem Netz geladen. Insgesamt aktiv: %2$d</item>
+        <item quantity="other">%1$d Regeln aus dem Netz geladen. Insgesamt aktiv: %2$d</item>
+    </plurals>
+    <string name="shield_update_failed">Aktualisierung fehlgeschlagen: %1$s</string>
+    <string name="shield_rules_source">Quelle: adaway.org/hosts.txt (Fallback: StevenBlack/hosts)</string>
+    <plurals name="shield_status">
+        <item quantity="one">Schutz %1$s · %2$d Filterregel · blockierte Anfragen: %3$d</item>
+        <item quantity="other">Schutz %1$s · %2$d Filterregeln · blockierte Anfragen: %3$d</item>
+    </plurals>
+    <string name="shield_on">aktiv</string>
+    <string name="shield_off">aus</string>
+    <string name="cd_nav_direct">Direktsteuerung aktiv – auf Zeiger umschalten</string>
+    <string name="cd_nav_pointer">Zeigersteuerung aktiv – auf Direktsteuerung umschalten</string>
+    <string name="nav_mode_direct">Steuerung: Direkt (Steuerkreuz)</string>
+    <string name="nav_mode_pointer">Steuerung: Zeiger</string>
+    <string name="invalid_url">Ungültige Adresse</string>
+
+
+    <string name="bookmark_saved">Lesezeichen gespeichert</string>
+    <string name="bookmark_removed">Lesezeichen entfernt</string>
+    <string name="bookmark_not_possible">Diese Seite kann nicht als Lesezeichen gespeichert werden.</string>
+    <string name="blocked_toast">Blockiert: %1$s (Werbe- &amp; Tracking-Filter)</string>
+    <string name="ssl_error">Verbindung abgebrochen: ungültiges SSL-Zertifikat.</string>
+    <string name="download_started">Download gestartet</string>
+    <string name="download_failed">Download konnte nicht gestartet werden.</string>
+</resources>

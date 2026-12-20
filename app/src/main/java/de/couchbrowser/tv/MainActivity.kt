@@ -1,0 +1,2014 @@
+package de.couchbrowser.tv
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
+import android.util.Base64
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedDispatcher
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONTokener
+import java.io.ByteArrayInputStream
+import java.net.URLEncoder
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Vollbild-Webbrowser fuer Android TV / Google TV.
+ *
+ * Bedienung:
+ *  - Steuerkreuz navigiert im Direkt-Modus (Standard) per Fokus von Element zu Element
+ *    oder bewegt im Zeiger-Modus einen virtuellen Zeiger; OK aktiviert bzw. tippt.
+ *  - Im Seiten-Vollbild eines eingebetteten Players uebernimmt im Direkt-Modus die
+ *    injizierte Bruecke Fokus-Navigation, Menue-Tasten und Spulen (ohne Dauercursor).
+ *  - Menue-/Such-Taste, rote Farbtaste oder der Knopf in der Werkzeugleiste oeffnen das Menue.
+ *  - Zurueck: System-Vollbild beenden, Adressbearbeitung abbrechen, Werkzeugleiste
+ *    schliessen, offenes Player-Menue schliessen, Seiten-Vollbild beenden, Seite zurueck,
+ *    App beenden.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var root: FrameLayout
+    private lateinit var webView: WebView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var toolbar: LinearLayout
+    private lateinit var urlInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var toolbarTooltip: TextView
+    private lateinit var btnBack: ImageButton
+    private lateinit var btnForward: ImageButton
+    private lateinit var btnReload: ImageButton
+    private lateinit var btnHome: ImageButton
+    private lateinit var btnBookmark: ImageButton
+    private lateinit var btnShield: ImageButton
+    private lateinit var btnSync: ImageButton
+    private lateinit var btnNav: ImageButton
+    private lateinit var btnClose: ImageButton
+    private lateinit var menuHandle: ImageView
+    private lateinit var cursorView: CursorView
+
+    private lateinit var blocker: AdBlocker
+    private lateinit var bookmarks: BookmarkStore
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val blockedRequests = AtomicInteger(0)
+
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var shieldDialog: AlertDialog? = null
+    private var avDialog: AlertDialog? = null
+    private var toolbarVisible = false
+    private var tooltipAnchor: View? = null
+    private var localPage = LocalPage.NONE
+    private var currentUrl = ""
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var clickPending = false
+    private var lastScrollAt = 0L
+    private var navMode = NavMode.DIRECT
+    private var navReady = false
+    private var pageFullscreen = false
+    private var fsFocusState = 0
+    private var urlEditing = false
+    private var urlEditKeyUpPending = false
+    private var urlKeyListener: android.text.method.KeyListener? = null
+
+    private enum class LocalPage { NONE, HOME, BLOCKED, ERROR }
+
+    private enum class NavMode { DIRECT, POINTER }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        blocker = AdBlocker(this)
+        bookmarks = BookmarkStore(this)
+        navMode = if (
+            getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString(KEY_NAV_MODE, null) == NavMode.POINTER.name
+        ) {
+            NavMode.POINTER
+        } else {
+            NavMode.DIRECT
+        }
+
+        setContentView(R.layout.activity_main)
+        root = findViewById(R.id.root)
+        webView = findViewById(R.id.webView)
+        progressBar = findViewById(R.id.progressBar)
+        toolbar = findViewById(R.id.toolbar)
+        urlInput = findViewById(R.id.urlInput)
+        statusText = findViewById(R.id.statusText)
+        toolbarTooltip = findViewById(R.id.toolbarTooltip)
+        btnBack = findViewById(R.id.btnBack)
+        btnForward = findViewById(R.id.btnForward)
+        btnReload = findViewById(R.id.btnReload)
+        btnHome = findViewById(R.id.btnHome)
+        btnBookmark = findViewById(R.id.btnBookmark)
+        btnShield = findViewById(R.id.btnShield)
+        btnSync = findViewById(R.id.btnSync)
+        btnNav = findViewById(R.id.btnNav)
+        btnClose = findViewById(R.id.btnClose)
+        menuHandle = findViewById(R.id.menuHandle)
+        cursorView = findViewById(R.id.cursor)
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyImmersiveMode()
+
+        configureWebView()
+        wireToolbar()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                handleBack()
+            }
+        }
+
+        syncOverlayVisibility()
+
+        root.post {
+            cursorX = root.width / 2f
+            cursorY = root.height / 2f
+            positionCursor()
+        }
+
+        loadHome()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // WebView-Konfiguration
+    // ---------------------------------------------------------------------------------------
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
+    private fun configureWebView() {
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        // Database-Storage fuer aeltere WebView-Versionen weiter aktivieren (ab API 35 deprecated).
+        settings.databaseEnabled = true
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            settings.safeBrowsingEnabled = true
+        }
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.setBackgroundColor(Color.BLACK)
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.webViewClient = BrowserClient()
+        webView.webChromeClient = BrowserChromeClient()
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            startDownload(url, userAgent, contentDisposition, mimetype)
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(webView, DOCUMENT_START_JS, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, ShieldScript.JS, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, NavScript.JS, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, BridgeScript.JS, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, VideoBoostScript.JS, setOf("*"))
+            } catch (_: Throwable) {
+                // Ohne Document-Start-Script greifen immer noch die nativen Sperren
+                // und die Initialisierung in onPageFinished.
+            }
+        }
+    }
+
+    private inner class BrowserClient : WebViewClient() {
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url ?: return null
+            val scheme = url.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            val host = url.host ?: return null
+            if (blocker.isBlocked(host)) {
+                blockedRequests.incrementAndGet()
+                return if (request.isForMainFrame) {
+                    htmlResponse(LocalPages.renderBlocked(host))
+                } else {
+                    blockedSubresourceResponse(url)
+                }
+            }
+            return null
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            return handleUri(request.url, request.isForMainFrame)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+            return try {
+                handleUri(Uri.parse(url), true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            val startedUrl = url ?: return
+            currentUrl = startedUrl
+            localPage = classify(startedUrl)
+            navReady = false
+            if (pageFullscreen) setPageFullscreen(false) else pageFullscreen = false
+            progressBar.visibility = View.VISIBLE
+            if (toolbarVisible) updateToolbar(forceUrl = false)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            progressBar.visibility = View.GONE
+            val finishedUrl = view.url ?: url ?: currentUrl
+            currentUrl = finishedUrl
+            localPage = classify(finishedUrl)
+            if (localPage == LocalPage.HOME) {
+                // Startseite ist immer der Anker der History.
+                webView.clearHistory()
+            }
+            syncNavModeToPage(
+                autoFocus = navMode == NavMode.DIRECT && !toolbarVisible
+            )
+            applyAvSync()
+            if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            // Aktuellen URL auch bei History-API-Navigationen (SPA) nachfuehren.
+            if (!url.isNullOrEmpty()) {
+                currentUrl = url
+                localPage = classify(url)
+            }
+            if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError?) {
+            if (!request.isForMainFrame) return
+            // Abgebrochene Navigationen (z. B. durch eine Umleitung auf die Blockiert-Seite) ignorieren.
+            if (error?.errorCode == -3) return
+            val failed = request.url?.toString() ?: return
+            if (isLocalUrl(failed)) return
+            val description = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                ?: "Netzwerkfehler"
+            showErrorPage(failed, description)
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError?) {
+            handler.cancel()
+            val failed = error?.url ?: currentUrl
+            Toast.makeText(this@MainActivity, R.string.ssl_error, Toast.LENGTH_LONG).show()
+            if (failed.startsWith("http://") || failed.startsWith("https://")) {
+                showErrorPage(failed, getString(R.string.ssl_error))
+            }
+        }
+    }
+
+    private inner class BrowserChromeClient : WebChromeClient() {
+
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            progressBar.progress = newProgress
+            if (newProgress in 1..99) {
+                progressBar.visibility = View.VISIBLE
+            } else if (newProgress >= 100) {
+                progressBar.visibility = View.GONE
+            }
+        }
+
+        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+            if (view == null) {
+                callback?.onCustomViewHidden()
+                return
+            }
+            if (fullscreenView != null) {
+                callback?.onCustomViewHidden()
+                return
+            }
+            fullscreenView = view
+            fullscreenCallback = callback
+            toolbarVisible = false
+            toolbar.visibility = View.GONE
+            webView.visibility = View.GONE
+            root.addView(
+                view,
+                0,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            applyImmersiveMode()
+            syncOverlayVisibility()
+        }
+
+        override fun onHideCustomView() {
+            exitFullscreen()
+        }
+
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+            val message = consoleMessage?.message() ?: return false
+            if (message.startsWith(FS_STATE_MARKER)) {
+                setPageFullscreen(message.endsWith("1"))
+                return true
+            }
+            if (message.startsWith(BridgeScript.FOCUS_MARKER)) {
+                fsFocusState = message.substring(BridgeScript.FOCUS_MARKER.length).trim().toIntOrNull() ?: 0
+                return true
+            }
+            if (message.startsWith(BridgeScript.NO_FOCUS_MARKER)) {
+                fsFocusState = 0
+                return true
+            }
+            return false
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val resources = request.resources
+            val protectedMedia = resources?.filter {
+                it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+            }.orEmpty()
+            if (protectedMedia.isNotEmpty()) {
+                // Widevine / EME fuer DRM-geschuetzte Streams freigeben.
+                request.grant(protectedMedia.toTypedArray())
+            } else {
+                request.deny()
+            }
+        }
+
+        override fun onCreateWindow(
+            view: WebView?,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message?
+        ): Boolean = false
+
+        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            // Popup-Alerts gar nicht erst anzeigen, Skript aber weiterlaufen lassen.
+            result?.confirm()
+            return true
+        }
+
+        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            result?.cancel()
+            return true
+        }
+
+        override fun onJsPrompt(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult?
+        ): Boolean {
+            result?.cancel()
+            return true
+        }
+
+        override fun onJsBeforeUnload(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult?
+        ): Boolean {
+            // "Wirklich verlassen?"-Dialoge unterdruecken und Navigation zulassen.
+            result?.confirm()
+            return true
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Navigation
+    // ---------------------------------------------------------------------------------------
+
+    private fun isLocalUrl(url: String): Boolean =
+        url.startsWith(HOME_URL) || url.startsWith(BLOCKED_URL) || url.startsWith(ERROR_URL)
+
+    private fun classify(url: String): LocalPage = when {
+        url.startsWith(HOME_URL) -> LocalPage.HOME
+        url.startsWith(BLOCKED_URL) -> LocalPage.BLOCKED
+        url.startsWith(ERROR_URL) -> LocalPage.ERROR
+        else -> {
+            val host = try {
+                Uri.parse(url).host
+            } catch (_: Exception) {
+                null
+            }
+            if (blocker.isBlocked(host)) LocalPage.BLOCKED else LocalPage.NONE
+        }
+    }
+
+    /**
+     * Entscheidet, ob eine Navigation in der WebView erlaubt wird.
+     * Blockiert Werbe-/Tracking-Domains, Popups und alle Nicht-http(s)-Schemes
+     * (intent://, market://, tel:, ...), die sonst externe Apps oeffnen wuerden.
+     */
+    private fun handleUri(uri: Uri, isMainFrame: Boolean): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return true
+
+        when (scheme) {
+            "tvhome" -> {
+                if (isMainFrame) handleHomeCommand(uri)
+                return true
+            }
+            // Interne Schemes, die normale Web-Inhalte (z. B. Player-iframes) nutzen.
+            "about", "data", "blob", "javascript" -> return false
+            "http", "https" -> Unit
+            // intent://, market://, tel:, mailto:, whatsapp:// usw. blockieren.
+            else -> return true
+        }
+
+        val host = uri.host
+        if (host.isNullOrEmpty()) {
+            if (isMainFrame) showErrorPage(uri.toString(), getString(R.string.invalid_url))
+            return true
+        }
+
+        if (blocker.isBlocked(host)) {
+            blockedRequests.incrementAndGet()
+            if (isMainFrame) {
+                toast(getString(R.string.blocked_toast, host))
+                showBlockedPage(host)
+            }
+            return true
+        }
+
+        if (isMainFrame) {
+            localPage = LocalPage.NONE
+            currentUrl = uri.toString()
+            if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
+        }
+        return false
+    }
+
+    private fun handleHomeCommand(uri: Uri) {
+        when (uri.host?.lowercase()) {
+            "open" -> uri.getQueryParameter("url")?.let { loadPage(it) }
+            "search" -> uri.getQueryParameter("q")?.let { loadPage(it) }
+            "remove" -> uri.getQueryParameter("u")?.let {
+                bookmarks.remove(it)
+                loadHome()
+            }
+            "home" -> loadHome()
+            "back" -> if (webView.canGoBack()) webView.goBack() else loadHome()
+            "retry" -> uri.getQueryParameter("url")?.let { loadPage(it) }
+            "menu" -> showToolbar()
+        }
+    }
+
+    private fun normalizeInput(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        if (text.startsWith("http://", ignoreCase = true) ||
+            text.startsWith("https://", ignoreCase = true)
+        ) {
+            return text
+        }
+
+        val hasWhitespace = text.any { it.isWhitespace() }
+        val hostPart = text.substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+        val looksLikeHost = !hasWhitespace && (
+            hostPart.contains('.') ||
+                hostPart.equals("localhost", ignoreCase = true) ||
+                hostPart.startsWith("localhost:", ignoreCase = true) ||
+                IPV4_WITH_OPTIONAL_PORT.matches(hostPart)
+            )
+
+        if (looksLikeHost) return "https://$text"
+        return SEARCH_PREFIX + URLEncoder.encode(text, "UTF-8")
+    }
+
+    private fun loadPage(input: String?) {
+        if (input.isNullOrBlank()) return
+        val url = normalizeInput(input) ?: return
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            showErrorPage(input, getString(R.string.invalid_url))
+            return
+        }
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host
+        if ((scheme != "http" && scheme != "https") || host.isNullOrEmpty()) {
+            showErrorPage(url, getString(R.string.invalid_url))
+            return
+        }
+        if (blocker.isBlocked(host)) {
+            blockedRequests.incrementAndGet()
+            toast(getString(R.string.blocked_toast, host))
+            showBlockedPage(host)
+            return
+        }
+
+        hideToolbar()
+        localPage = LocalPage.NONE
+        currentUrl = url
+        webView.loadUrl(url)
+    }
+
+    private fun loadHome() {
+        hideToolbar()
+        localPage = LocalPage.HOME
+        currentUrl = HOME_URL
+        val html = LocalPages.renderHome(
+            bookmarks.all(),
+            blockedRequests.get(),
+            blocker.ruleCount,
+            blocker.enabled
+        )
+        webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
+    }
+
+    private fun showBlockedPage(host: String) {
+        hideToolbar()
+        localPage = LocalPage.BLOCKED
+        currentUrl = BLOCKED_URL
+        webView.loadDataWithBaseURL(
+            BLOCKED_URL,
+            LocalPages.renderBlocked(host),
+            "text/html",
+            "utf-8",
+            null
+        )
+    }
+
+    private fun showErrorPage(failedUrl: String, description: String) {
+        localPage = LocalPage.ERROR
+        currentUrl = ERROR_URL
+        progressBar.visibility = View.GONE
+        webView.loadDataWithBaseURL(
+            ERROR_URL,
+            LocalPages.renderError(failedUrl, description),
+            "text/html",
+            "utf-8",
+            null
+        )
+    }
+
+    private fun htmlResponse(html: String): WebResourceResponse {
+        return WebResourceResponse(
+            "text/html",
+            "utf-8",
+            200,
+            "OK",
+            mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    /** Antwort fuer blockierte Unterressourcen: sieht fuer die Seite wie ein erfolgreicher Ladevorgang aus. */
+    private fun blockedSubresourceResponse(url: Uri): WebResourceResponse {
+        val path = url.path?.lowercase() ?: ""
+        val headers = mapOf(
+            "Cache-Control" to "no-store",
+            "Access-Control-Allow-Origin" to "*",
+            "Timing-Allow-Origin" to "*"
+        )
+        return when {
+            path.endsWith(".js") || path.endsWith(".mjs") -> WebResourceResponse(
+                "application/javascript",
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream("/* blocked */".toByteArray(Charsets.UTF_8))
+            )
+            path.endsWith(".css") -> WebResourceResponse(
+                "text/css",
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(ByteArray(0))
+            )
+            IMAGE_PATH_REGEX.containsMatchIn(path) -> WebResourceResponse(
+                "image/gif",
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(TRANSPARENT_GIF)
+            )
+            else -> WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Vollbild (Video)
+    // ---------------------------------------------------------------------------------------
+
+    private fun exitFullscreen() {
+        val view = fullscreenView ?: return
+        fullscreenView = null
+        root.removeView(view)
+        webView.visibility = View.VISIBLE
+        webView.isFocusable = true
+        val callback = fullscreenCallback
+        fullscreenCallback = null
+        try {
+            callback?.onCustomViewHidden()
+        } catch (_: Throwable) {
+        }
+        applyImmersiveMode()
+        syncOverlayVisibility()
+        webView.requestFocus()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Werkzeugleiste
+    // ---------------------------------------------------------------------------------------
+
+    private fun reloadCurrentPage() {
+        hideToolbar()
+        if (localPage == LocalPage.HOME) {
+            loadHome()
+        } else {
+            webView.reload()
+        }
+    }
+
+    private fun wireToolbar() {
+        btnBack.setOnClickListener {
+            if (webView.canGoBack()) {
+                hideToolbar()
+                webView.goBack()
+            }
+        }
+        btnForward.setOnClickListener {
+            if (webView.canGoForward()) {
+                hideToolbar()
+                webView.goForward()
+            }
+        }
+        btnReload.setOnClickListener { reloadCurrentPage() }
+        btnHome.setOnClickListener { loadHome() }
+        btnBookmark.setOnClickListener { toggleBookmark() }
+        btnShield.setOnClickListener { showShieldDialog() }
+        btnSync.setOnClickListener { showAvSyncDialog() }
+        btnNav.setOnClickListener { toggleNavMode() }
+        btnClose.setOnClickListener { hideToolbar() }
+
+        // Ansichtsmodus: Adressfeld ist nicht editierbar, damit weder Tastatur noch Cursor
+        // erscheinen, solange es nur mit den Pfeiltasten angefahren wird.
+        urlKeyListener = urlInput.keyListener
+        urlInput.keyListener = null
+        urlInput.isCursorVisible = false
+        urlInput.setOnClickListener {
+            startUrlEditing()
+        }
+        urlInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                if (urlEditing) stopUrlEditing()
+                urlInput.isCursorVisible = false
+            } else if (!urlEditing) {
+                urlInput.isCursorVisible = false
+            }
+            if (hasFocus) showToolbarTooltip(urlInput)
+            else if (tooltipAnchor === urlInput) hideToolbarTooltip()
+        }
+        // Ohne aktive Bearbeitung (OK) reagiert das Adressfeld nur wie ein normaler Button:
+        // Pfeiltasten wechseln zum Nachbar-Button, erst OK startet die Bearbeitung.
+        urlInput.setOnKeyListener { _, keyCode, event ->
+            val confirmKey = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                keyCode == KeyEvent.KEYCODE_BUTTON_A
+            if (urlEditing) {
+                if (urlEditKeyUpPending && event.action == KeyEvent.ACTION_UP && confirmKey) {
+                    urlEditKeyUpPending = false
+                    return@setOnKeyListener true
+                }
+                return@setOnKeyListener false
+            }
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        startUrlEditing()
+                        urlEditKeyUpPending = true
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        focusToolbarNeighbor(urlInput, -1)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        focusToolbarNeighbor(urlInput, 1)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> true
+                KeyEvent.KEYCODE_BACK -> false
+                else -> {
+                    // Hardware-Tastatur: erstes echtes Zeichen startet die Bearbeitung und wird uebernommen.
+                    val ch = event.unicodeChar
+                    if (event.action == KeyEvent.ACTION_DOWN && ch != 0 &&
+                        !Character.isISOControl(ch)
+                    ) {
+                        startUrlEditing()
+                        false
+                    } else {
+                        // Im reinen Ansichtsmodus keine Textbearbeitung (z. B. Entf/Zeichen) zulassen.
+                        event.action == KeyEvent.ACTION_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+                            keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_MUTE
+                    }
+                }
+            }
+        }
+
+        urlInput.setOnEditorActionListener { _, actionId, event ->
+            val enterDown = event != null &&
+                (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+                event.action == KeyEvent.ACTION_DOWN
+            if (enterDown ||
+                actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_SEND
+            ) {
+                navigateFromInput()
+                true
+            } else {
+                false
+            }
+        }
+
+        setupToolbarTooltips()
+    }
+
+    private fun startUrlEditing() {
+        if (!toolbarVisible) return
+        urlEditing = true
+        urlEditKeyUpPending = false
+        if (urlInput.keyListener == null && urlKeyListener != null) {
+            urlInput.keyListener = urlKeyListener
+        }
+        urlInput.isCursorVisible = true
+        urlInput.requestFocus()
+        refreshToolbarTooltip()
+        // Alte Adresse leeren, damit neue Eingaben nicht an den alten Text angehaengt werden.
+        urlInput.setText("")
+        urlInput.selectAll()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        urlInput.post {
+            if (urlEditing) {
+                imm?.showSoftInput(urlInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
+    private fun stopUrlEditing(restoreAddress: Boolean = true) {
+        if (!urlEditing) return
+        urlEditing = false
+        hideKeyboard(urlInput)
+        urlInput.isCursorVisible = false
+        urlInput.keyListener = null
+        try {
+            urlInput.setSelection(urlInput.text.length)
+        } catch (_: Exception) {
+        }
+        // Abgebrochene Bearbeitung: wieder die tatsaechliche Seitenadresse anzeigen.
+        if (restoreAddress) updateToolbar(forceUrl = true)
+        refreshToolbarTooltip()
+    }
+
+    private fun navigateFromInput() {
+        val text = urlInput.text.toString().trim()
+        if (text.isEmpty()) return
+        urlEditing = false
+        urlInput.isCursorVisible = false
+        hideKeyboard(urlInput)
+        loadPage(text)
+    }
+
+    private fun showToolbar() {
+        if (toolbarVisible || fullscreenView != null ||
+            shieldDialog?.isShowing == true || avDialog?.isShowing == true
+        ) return
+        toolbarVisible = true
+        urlEditing = false
+        urlInput.keyListener = null
+        urlInput.isCursorVisible = false
+        webView.isFocusable = false
+        syncOverlayVisibility()
+        updateToolbar(forceUrl = true)
+        urlInput.requestFocus()
+    }
+
+    private fun hideToolbar() {
+        if (!toolbarVisible) return
+        stopUrlEditing()
+        hideKeyboard(urlInput)
+        urlInput.isCursorVisible = false
+        urlInput.clearFocus()
+        toolbarVisible = false
+        hideToolbarTooltip()
+        webView.isFocusable = true
+        syncOverlayVisibility()
+        if (fullscreenView == null) {
+            webView.requestFocus()
+        }
+    }
+
+    private fun updateToolbar(forceUrl: Boolean) {
+        val canGoBack = webView.canGoBack()
+        val canGoForward = webView.canGoForward()
+        btnBack.isEnabled = canGoBack
+        btnBack.alpha = if (canGoBack) 1f else 0.35f
+        btnForward.isEnabled = canGoForward
+        btnForward.alpha = if (canGoForward) 1f else 0.35f
+
+        val isWebPage = localPage == LocalPage.NONE &&
+            (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
+        val marked = isWebPage && bookmarks.contains(currentUrl)
+
+        btnBookmark.isEnabled = isWebPage
+        btnBookmark.alpha = if (isWebPage) 1f else 0.35f
+        btnBookmark.setImageResource(
+            if (marked) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+        )
+        btnBookmark.contentDescription =
+            getString(if (marked) R.string.cd_bookmark_remove else R.string.cd_bookmark_add)
+
+        updateNavButton()
+
+        if (forceUrl || !urlEditing) {
+            urlInput.setText(if (isWebPage) currentUrl else "")
+        }
+
+        val rules = blocker.ruleCount
+        statusText.text = resources.getQuantityString(
+            R.plurals.shield_status,
+            rules,
+            getString(if (blocker.enabled) R.string.shield_on else R.string.shield_off),
+            rules,
+            blockedRequests.get()
+        )
+        refreshToolbarTooltip()
+    }
+
+    private fun toggleBookmark() {
+        val isWebPage = localPage == LocalPage.NONE &&
+            (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
+        if (!isWebPage) {
+            toast(getString(R.string.bookmark_not_possible))
+            return
+        }
+        val added = bookmarks.toggle(webView.title, currentUrl)
+        updateToolbar(forceUrl = false)
+        toast(getString(if (added) R.string.bookmark_saved else R.string.bookmark_removed))
+    }
+
+    private fun syncOverlayVisibility() {
+        val dialogShowing = shieldDialog?.isShowing == true || avDialog?.isShowing == true
+        toolbar.visibility = if (toolbarVisible) View.VISIBLE else View.GONE
+
+        // Im Vollbild-CustomView und im Zeiger-Modus ist der Zeiger sichtbar, damit die
+        // Bedienelemente erreichbar sind. Im Seiten-Vollbild des Direkt-Modus wird stattdessen
+        // die native Tab-/Tastensteuerung des Frames genutzt (kein Zeiger).
+        val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
+        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive
+        cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
+
+        val handleVisible = cursorVisible && fullscreenView == null && !pageFullscreen
+        menuHandle.visibility = if (handleVisible) View.VISIBLE else View.GONE
+
+        if (handleVisible) menuHandle.bringToFront()
+        if (cursorVisible) cursorView.bringToFront()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Schutz-Dialog
+    // ---------------------------------------------------------------------------------------
+
+    private fun showShieldDialog() {
+        if (shieldDialog?.isShowing == true || avDialog?.isShowing == true) return
+
+        val pad = dp(22f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(8f).toInt(), pad, 0)
+        }
+
+        val checkBox = CheckBox(this).apply {
+            text = getString(R.string.shield_block_ads)
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            isChecked = blocker.enabled
+            buttonTintList = ColorStateList.valueOf(ACCENT_COLOR)
+            isFocusable = true
+        }
+        container.addView(checkBox)
+
+        val info = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.parseColor("#C3D0DE"))
+            setLineSpacing(dp(3f), 1f)
+            setPadding(0, dp(12f).toInt(), 0, dp(16f).toInt())
+        }
+        container.addView(info)
+
+        val updateButton = makeDialogButton(getString(R.string.shield_update))
+        container.addView(
+            updateButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(52f).toInt()
+            )
+        )
+
+        val source = TextView(this).apply {
+            text = getString(R.string.shield_rules_source)
+            textSize = 13f
+            setTextColor(Color.parseColor("#7F93A8"))
+            setPadding(0, dp(10f).toInt(), 0, 0)
+        }
+        container.addView(source)
+
+        fun refreshInfo() {
+            val rules = blocker.ruleCount
+            info.text = resources.getQuantityString(
+                R.plurals.shield_info,
+                rules,
+                rules,
+                blockedRequests.get()
+            )
+        }
+        refreshInfo()
+
+        checkBox.setOnCheckedChangeListener { _, isChecked ->
+            blocker.setEnabled(isChecked)
+            refreshInfo()
+        }
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.shield_title)
+            .setView(container)
+            .setPositiveButton(R.string.shield_close, null)
+            .create()
+
+        updateButton.setOnClickListener {
+            updateButton.isEnabled = false
+            updateButton.text = getString(R.string.shield_updating)
+            Thread {
+                val result = blocker.updateFromNetwork()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    updateButton.isEnabled = true
+                    updateButton.text = getString(R.string.shield_update)
+                    refreshInfo()
+                    val message = if (result.ok) {
+                        resources.getQuantityString(
+                            R.plurals.shield_update_ok,
+                            result.downloaded,
+                            result.downloaded,
+                            result.total
+                        )
+                    } else {
+                        getString(R.string.shield_update_failed, result.error ?: "?")
+                    }
+                    toast(message)
+                }
+            }.start()
+        }
+
+        shieldDialog = dialog
+        dialog.setOnDismissListener {
+            shieldDialog = null
+            syncOverlayVisibility()
+        }
+        dialog.show()
+        syncOverlayVisibility()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A/V-Synchronitaet (Ton-Vorlauf des zweiten Audiopfads bei schneller Wiedergabe)
+    // ---------------------------------------------------------------------------------------
+
+    private fun avSyncMs(): Int =
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getInt("av_sync_ms", 200)
+            .coerceIn(0, 3000)
+
+    private fun applyAvSync() {
+        val seconds = avSyncMs() / 1000.0
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__couchSetSyncLatency){window.__couchSetSyncLatency(" +
+                seconds + ");}}catch(e){}})();",
+            null
+        )
+    }
+
+    private fun showAvSyncDialog() {
+        if (avDialog?.isShowing == true || shieldDialog?.isShowing == true) return
+
+        val pad = dp(22f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(8f).toInt(), pad, 0)
+        }
+
+        val info = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.parseColor("#C3D0DE"))
+            setLineSpacing(dp(3f), 1f)
+        }
+        container.addView(info)
+
+        fun refresh() {
+            info.text = getString(R.string.av_sync_info, avSyncMs())
+        }
+        refresh()
+
+        fun setMs(value: Int) {
+            val next = value.coerceIn(0, 3000)
+            getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putInt("av_sync_ms", next).apply()
+            refresh()
+            applyAvSync()
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14f).toInt(), 0, 0)
+        }
+        fun addStepButton(label: String, delta: Int) {
+            val b = makeDialogButton(label)
+            b.setOnClickListener { setMs(avSyncMs() + delta) }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(52f).toInt()
+            )
+            lp.marginEnd = dp(8f).toInt()
+            row.addView(b, lp)
+        }
+        addStepButton("\u2212100", -100)
+        addStepButton("\u221220", -20)
+        addStepButton("+20", 20)
+        addStepButton("+100", 100)
+        container.addView(row)
+
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10f).toInt(), 0, 0)
+        }
+        fun addStepButton2(label: String, delta: Int) {
+            val b = makeDialogButton(label)
+            b.setOnClickListener { setMs(avSyncMs() + delta) }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(52f).toInt()
+            )
+            lp.marginEnd = dp(8f).toInt()
+            row2.addView(b, lp)
+        }
+        addStepButton2("\u2212500", -500)
+        addStepButton2("+500", 500)
+        val reset = makeDialogButton(getString(R.string.av_sync_reset))
+        reset.setOnClickListener { setMs(200) }
+        row2.addView(
+            reset,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(52f).toInt()
+            )
+        )
+        container.addView(row2)
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.av_sync_title)
+            .setView(container)
+            .setPositiveButton(R.string.shield_close, null)
+            .create()
+        avDialog = dialog
+        dialog.setOnDismissListener {
+            avDialog = null
+            syncOverlayVisibility()
+        }
+        dialog.show()
+        syncOverlayVisibility()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Tooltips in der Werkzeugleiste
+    // ---------------------------------------------------------------------------------------
+
+    /** Fokussiert in der Werkzeugleiste den naechsten aktiven Nachbarn und ueberspringt
+     *  dabei deaktivierte Schaltflaechen (z. B. Lesezeichen auf lokalen Seiten). */
+    private fun focusToolbarNeighbor(anchor: View, direction: Int): Boolean {
+        val row = anchor.parent as? LinearLayout ?: return false
+        var index = row.indexOfChild(anchor)
+        if (index < 0) return false
+        while (true) {
+            index += direction
+            if (index < 0 || index >= row.childCount) return false
+            val candidate = row.getChildAt(index)
+            if (candidate.visibility == View.VISIBLE && candidate.isEnabled && candidate.isFocusable) {
+                return candidate.requestFocus()
+            }
+        }
+    }
+
+    private fun setupToolbarTooltips() {
+        val buttons = listOf(
+            btnBack, btnForward, btnReload, btnHome, btnBookmark,
+            btnShield, btnSync, btnNav, btnClose
+        )
+        for (button in buttons) {
+            button.setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) {
+                    showToolbarTooltip(view)
+                } else if (tooltipAnchor === view) {
+                    hideToolbarTooltip()
+                }
+            }
+        }
+    }
+
+    private fun tooltipTextFor(view: View): String {
+        return when (view.id) {
+            R.id.btnBack -> getString(R.string.tip_back)
+            R.id.btnForward -> getString(R.string.tip_forward)
+            R.id.btnReload -> getString(R.string.tip_reload)
+            R.id.btnHome -> getString(R.string.tip_home)
+            R.id.urlInput -> getString(if (urlEditing) R.string.tip_url_edit else R.string.tip_url)
+            R.id.btnBookmark -> {
+                val marked = localPage == LocalPage.NONE && bookmarks.contains(currentUrl)
+                getString(if (marked) R.string.tip_bookmark_remove else R.string.tip_bookmark_add)
+            }
+            R.id.btnShield -> getString(R.string.tip_shield)
+            R.id.btnSync -> getString(R.string.tip_sync)
+            R.id.btnNav -> getString(
+                if (navMode == NavMode.DIRECT) R.string.tip_nav_direct else R.string.tip_nav_pointer
+            )
+            R.id.btnClose -> getString(R.string.tip_close)
+            else -> view.contentDescription?.toString().orEmpty()
+        }
+    }
+
+    private fun showToolbarTooltip(anchor: View) {
+        if (!toolbarVisible || fullscreenView != null) return
+        tooltipAnchor = anchor
+        toolbarTooltip.text = tooltipTextFor(anchor)
+        toolbarTooltip.visibility = View.VISIBLE
+        toolbarTooltip.bringToFront()
+        toolbarTooltip.post { positionToolbarTooltip(anchor) }
+    }
+
+    private fun refreshToolbarTooltip() {
+        val anchor = tooltipAnchor ?: return
+        if (!toolbarVisible || toolbarTooltip.visibility != View.VISIBLE) return
+        toolbarTooltip.text = tooltipTextFor(anchor)
+        toolbarTooltip.post { positionToolbarTooltip(anchor) }
+    }
+
+    private fun positionToolbarTooltip(anchor: View) {
+        if (!toolbarVisible || tooltipAnchor !== anchor ||
+            toolbarTooltip.visibility != View.VISIBLE
+        ) return
+        val rootLoc = IntArray(2)
+        val anchorLoc = IntArray(2)
+        val toolbarLoc = IntArray(2)
+        root.getLocationInWindow(rootLoc)
+        anchor.getLocationInWindow(anchorLoc)
+        toolbar.getLocationInWindow(toolbarLoc)
+        val margin = dp(8f).toInt()
+        val maxX = (root.width - toolbarTooltip.width - margin).coerceAtLeast(margin)
+        val x = (anchorLoc[0] - rootLoc[0] + anchor.width / 2 - toolbarTooltip.width / 2)
+            .coerceIn(margin, maxX)
+        val y = toolbarLoc[1] - rootLoc[1] + toolbar.height + dp(6f).toInt()
+        toolbarTooltip.x = x.toFloat()
+        toolbarTooltip.y = y.toFloat()
+    }
+
+    private fun hideToolbarTooltip() {
+        tooltipAnchor = null
+        toolbarTooltip.visibility = View.GONE
+    }
+
+    private fun makeDialogButton(label: String): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 17f
+            gravity = android.view.Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            setTextColor(resources.getColorStateList(R.color.tool_text_color, theme))
+            setBackgroundResource(R.drawable.tool_button_bg)
+            setPadding(dp(22f).toInt(), 0, dp(22f).toInt(), 0)
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Tastensteuerung, Zeiger, Klicks und Scrollen
+    // ---------------------------------------------------------------------------------------
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Farbtasten der Fernbedienung:
+        // Rot = Werkzeugleiste, Gruen = Vollbild, Gelb = Neu laden (F5), Blau = Direkt/Zeiger.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_PROG_RED -> {
+                    if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                        if (toolbarVisible) hideToolbar() else showToolbar()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_GREEN -> {
+                    togglePageFullscreen()
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_YELLOW -> {
+                    if (fullscreenView == null && shieldDialog?.isShowing != true &&
+                        avDialog?.isShowing != true
+                    ) {
+                        reloadCurrentPage()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_BLUE -> {
+                    if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                        toggleNavMode()
+                    }
+                    return true
+                }
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                (event.keyCode == KeyEvent.KEYCODE_F5 || event.keyCode == KeyEvent.KEYCODE_REFRESH)
+            ) {
+                if (fullscreenView == null && shieldDialog?.isShowing != true &&
+                    avDialog?.isShowing != true
+                ) {
+                    reloadCurrentPage()
+                }
+                return true
+            }
+        }
+
+        // Menue-/Such-Taste oeffnet die Werkzeugleiste immer.
+        if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                    if (toolbarVisible) hideToolbar() else showToolbar()
+                }
+            }
+            return true
+        }
+
+        // In der Werkzeugleiste uebernimmt die normale Fokus-Navigation.
+        if (toolbarVisible) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) handleBack()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        // Seiten-Vollbild im Direkt-Modus: native Fokus-/Tastensteuerung im Frame
+        // (funktioniert auch in cross-origin Playern). Links/Rechts spulen, solange der
+        // Fokus nicht in der unteren Bedienleiste liegt.
+        if (fullscreenView == null && pageFullscreen && navMode == NavMode.DIRECT) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        handleFullscreenPad(event.keyCode)
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        handleFullscreenOk()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_CHANNEL_UP,
+                KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) sendBridgeCommand("seek", delta = -30)
+                    return true
+                }
+
+                KeyEvent.KEYCODE_CHANNEL_DOWN,
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) sendBridgeCommand("seek", delta = 30)
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        // Direkt-Modus ausserhalb des Seiten-Vollbilds: Steuerkreuz wandert von Element
+        // zu Element (JS-Spatial-Navigation). Im System-Vollbild eines Videos bleibt
+        // dagegen der Zeiger aktiv.
+        if (fullscreenView == null && navMode == NavMode.DIRECT && !pageFullscreen) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> runNav("move(0,-1)")
+                            KeyEvent.KEYCODE_DPAD_DOWN -> runNav("move(0,1)")
+                            KeyEvent.KEYCODE_DPAD_LEFT -> runNav("move(-1,0)")
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> runNav("move(1,0)")
+                        }
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        navActivate()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_CHANNEL_UP,
+                KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) runNav("scrollPage(-1)")
+                    return true
+                }
+
+                KeyEvent.KEYCODE_CHANNEL_DOWN,
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) runNav("scrollPage(1)")
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        // Zeiger-Modus (oder Vollbild-Video): Steuerkreuz bewegt den virtuellen Zeiger.
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val step = dp(26f + minOf(event.repeatCount, 11) * 5f)
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> moveCursor(0f, -step)
+                        KeyEvent.KEYCODE_DPAD_DOWN -> moveCursor(0f, step)
+                        KeyEvent.KEYCODE_DPAD_LEFT -> moveCursor(-step, 0f)
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> moveCursor(step, 0f)
+                    }
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    clickAtCursor()
+                }
+                return true
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Tastensteuerung im Seiten-Vollbild (Fokus-/Menue-Navigation + Spulen ueber die Bruecke)
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Steuerkreuz im Seiten-Vollbild:
+     * - Offenes Menue/Dropdown (2): Pfeiltasten gehen als echte Tastenfolge an das
+     *   Menue (Eintraege wechseln, Liste scrollt automatisch mit, Links/Rechts
+     *   wechselt zwischen Untermenues).
+     * - Fokus in der unteren Bedienleiste (1): alle Richtungen wandern per
+     *   Tab-aehnlichem Fokus-Schritt von Bedienelement zu Bedienelement.
+     * - Fokussierter Zeitleisten-Slider (4): Links/Rechts spult (+/- 10 s), Hoch/Runter
+     *   wechselt das Bedienelement.
+     * - Sonst (0 = nichts fokussiert, 3 = anderes Bedienelement): Links/Rechts spult
+     *   (+/- 10 s), Hoch/Runter holt den Fokus in die Bedienelemente.
+     */
+    private fun handleFullscreenPad(keyCode: Int) {
+        when (fsFocusState) {
+            2 -> {
+                val key = when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+                    KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+                    KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+                    else -> "ArrowRight"
+                }
+                sendBridgeCommand("key", key = key)
+            }
+            4 -> {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10)
+                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1)
+                }
+            }
+            1 -> {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN ->
+                        sendBridgeCommand("focusStep", dir = 1)
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP ->
+                        sendBridgeCommand("focusStep", dir = -1)
+                }
+            }
+            else -> {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10)
+                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1)
+                }
+            }
+        }
+    }
+
+    private fun handleFullscreenOk() {
+        when (fsFocusState) {
+            1, 2, 3 -> sendBridgeCommand("activate")
+            else -> sendBridgeCommand("toggle")
+        }
+    }
+
+    /** Schickt einen generischen Befehl an die Bruecke (fokussierter Frame bzw. alle Frames). */
+    private fun sendBridgeCommand(cmd: String, dir: Int = 0, delta: Int = 0, key: String = "") {
+        val js = "(function(){try{window.postMessage({__couchNavCmd:'" + cmd +
+            "',dir:" + dir + ",delta:" + delta + ",key:'" + key + "'},'*');}catch(e){}})()"
+        webView.evaluateJavascript(js, null)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Direktsteuerung (D-Pad-Fokusnavigation)
+    // ---------------------------------------------------------------------------------------
+
+    private fun toggleNavMode() {
+        navMode = if (navMode == NavMode.DIRECT) NavMode.POINTER else NavMode.DIRECT
+        fsFocusState = 0
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NAV_MODE, navMode.name)
+            .apply()
+        updateNavButton()
+        hideToolbar()
+        // Im Seiten-Vollbild alten Frame-Fokus loesen, damit der Moduswechsel
+        // nicht mit einem Fokusrest aus dem Zeiger-Betrieb startet.
+        if (pageFullscreen) sendBridgeCommand("resetFocus")
+        syncOverlayVisibility()
+        syncNavModeToPage(autoFocus = navMode == NavMode.DIRECT && !toolbarVisible)
+        toast(
+            getString(
+                if (navMode == NavMode.DIRECT) R.string.nav_mode_direct else R.string.nav_mode_pointer
+            )
+        )
+    }
+
+    private fun updateNavButton() {
+        val direct = navMode == NavMode.DIRECT
+        btnNav.setImageResource(
+            if (direct) R.drawable.ic_nav_direct else R.drawable.ic_nav_pointer
+        )
+        btnNav.contentDescription = getString(
+            if (direct) R.string.cd_nav_direct else R.string.cd_nav_pointer
+        )
+    }
+
+    /** Schaltet die JS-Navigation auf den gewuenschten Modus und markiert ggf. das erste Element. */
+    private fun syncNavModeToPage(autoFocus: Boolean) {
+        val mode = if (navMode == NavMode.DIRECT) "direct" else "pointer"
+        val auto = if (autoFocus) "true" else "false"
+        webView.evaluateJavascript(
+            "(function(){try{if(!window.__tvNav){" + NavScript.JS + "}" +
+                "if(window.__tvNav){window.__tvNav.setMode('" + mode + "'," + auto + ");}" +
+                "}catch(e){}})();",
+            null
+        )
+        navReady = true
+    }
+
+    /** Fuehrt eine Funktion von window.__tvNav aus; injiziert das Skript bei Bedarf nach. */
+    private fun runNav(call: String) {
+        val js = if (navReady) {
+            "(function(){try{if(window.__tvNav){window.__tvNav." + call + ";}}catch(e){}})();"
+        } else {
+            "(function(){try{if(!window.__tvNav){" + NavScript.JS + "}" +
+                "if(window.__tvNav){window.__tvNav.setMode('direct',false);window.__tvNav." + call + ";}" +
+                "}catch(e){}})();"
+        }
+        webView.evaluateJavascript(js, null)
+        navReady = true
+    }
+
+    private fun navActivate() {
+        val js = if (navReady) {
+            "(function(){try{return window.__tvNav ? window.__tvNav.activate() : '';}catch(e){return '';}})()"
+        } else {
+            "(function(){try{if(!window.__tvNav){" + NavScript.JS + "}" +
+                "window.__tvNav.setMode('direct',false);return window.__tvNav.activate();" +
+                "}catch(e){return '';}})()"
+        }
+        webView.evaluateJavascript(js) { raw ->
+            navReady = true
+            handleNavActivation(raw)
+        }
+    }
+
+    private fun handleNavActivation(raw: String?) {
+        if (raw.isNullOrEmpty() || raw == "null" || toolbarVisible || fullscreenView != null) return
+        val value = try {
+            JSONTokener(raw).nextValue() as? String
+        } catch (_: Exception) {
+            null
+        } ?: return
+        var action = value
+        if (action.startsWith("fs:")) {
+            setPageFullscreen(true)
+            action = action.substring(3)
+        }
+
+        when {
+            action == "menu" -> showToolbar()
+            action.startsWith("tap:") -> {
+                val parts = action.split(':')
+                if (parts.size == 3) {
+                    val fx = parts[1].toFloatOrNull() ?: return
+                    val fy = parts[2].toFloatOrNull() ?: return
+                    if (webView.width <= 0 || webView.height <= 0) return
+                    tapWebView(fx * webView.width, fy * webView.height)
+                }
+            }
+        }
+    }
+
+    /** Schaltet das Seiten-Vollbild fuer ein markiertes iframe/Video um (gruene Farbtaste). */
+    private fun togglePageFullscreen() {
+        if (fullscreenView != null || localPage != LocalPage.NONE) return
+        webView.evaluateJavascript(
+            "(function(){try{if(!window.__tvNav){" + NavScript.JS + "}" +
+                "return window.__tvNav ? window.__tvNav.toggleFullscreen() : 'none';" +
+                "}catch(e){return 'none';}})()"
+        ) { raw ->
+            val value = try {
+                JSONTokener(raw ?: "").nextValue() as? String
+            } catch (_: Exception) {
+                null
+            }
+            if (value == "on") setPageFullscreen(true)
+            else setPageFullscreen(false)
+        }
+    }
+
+    /**
+     * Setzt den Seiten-Vollbild-Zustand (grosses iframe/Video bildschirmfuellend) und haelt
+     * Fokus und Steuerung synchron. Im Seiten-Vollbild im Direkt-Modus uebernimmt die
+     * Bruecke die Fokus-/Menue-Navigation im Frame und das Spulen; im Zeiger-Modus bleibt
+     * der virtuelle Zeiger fuer die Bedienelemente aktiv.
+     */
+    private fun setPageFullscreen(on: Boolean) {
+        val changed = pageFullscreen != on
+        pageFullscreen = on
+        if (!on || changed) fsFocusState = 0
+        if (on && changed) {
+            if (root.width > 0 && root.height > 0) {
+                cursorX = root.width / 2f
+                cursorY = root.height / 2f
+                positionCursor()
+            }
+        }
+        if (changed) sendBridgeCommand("resetFocus")
+        syncOverlayVisibility()
+    }
+
+    private fun tapWebView(x: Float, y: Float) {
+        if (clickPending) return
+        webView.requestFocus()
+        dispatchTap(webView, x, y)
+    }
+
+    private fun positionCursor() {
+        // Solange der Zeiger unsichtbar war, ist die View noch nicht vermessen (Breite 0);
+        // die halbe Groesse ist fest 30dp, damit der Zeigermittelpunkt exakt cursorX/Y ist.
+        val halfW = if (cursorView.width > 0) cursorView.width / 2f else dp(30f)
+        val halfH = if (cursorView.height > 0) cursorView.height / 2f else dp(30f)
+        cursorView.x = cursorX - halfW
+        cursorView.y = cursorY - halfH
+    }
+
+    private fun moveCursor(dx: Float, dy: Float) {
+        val width = root.width.toFloat()
+        val height = root.height.toFloat()
+        if (width <= 0f || height <= 0f) return
+
+        val margin = dp(6f)
+        var nx = (cursorX + dx).coerceIn(margin, width - margin)
+        var ny = (cursorY + dy).coerceIn(margin, height - margin)
+
+        // Rand-Scrollen nur ausserhalb von Vollbildern: im Vollbild liegen die
+        // Player-Bedienelemente genau am unteren Rand und muessen erreichbar bleiben.
+        if (!pageFullscreen && fullscreenView == null) {
+            val edge = dp(64f)
+            if (dy < 0f && cursorY <= edge && ny < cursorY) {
+                // Am oberen Rand weiter nach oben: Seite scrollen.
+                ny = cursorY.coerceAtMost(edge)
+                scrollPage(-1)
+            } else if (dy > 0f && cursorY >= height - edge && ny > cursorY) {
+                ny = cursorY.coerceAtLeast(height - edge)
+                scrollPage(1)
+            }
+        }
+
+        cursorX = nx
+        cursorY = ny
+        positionCursor()
+    }
+
+    private fun scrollPage(direction: Int) {
+        if (fullscreenView != null) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastScrollAt < 140L) return
+        lastScrollAt = now
+        val delta = direction * 120
+        webView.evaluateJavascript(
+            "(function(){try{var y=window.scrollY||0;window.scrollBy(0,$delta);" +
+                "if((window.scrollY||0)===y&&document.body){document.body.scrollTop+=$delta;}}catch(e){}})();",
+            null
+        )
+    }
+
+    private fun clickAtCursor() {
+        if (clickPending) return
+
+        val rootLocation = IntArray(2)
+        root.getLocationOnScreen(rootLocation)
+        val screenX = cursorX + rootLocation[0]
+        val screenY = cursorY + rootLocation[1]
+
+        // Der Menue-Griff ist nativ und wird hier per Trefferpruefung ausgeloest.
+        if (fullscreenView == null &&
+            menuHandle.visibility == View.VISIBLE &&
+            isPointOnView(menuHandle, screenX, screenY, dp(8f))
+        ) {
+            cursorView.pulse()
+            showToolbar()
+            return
+        }
+
+        cursorView.pulse()
+
+        val target: View = fullscreenView ?: webView
+        if (target === webView) {
+            webView.requestFocus()
+        }
+
+        val location = IntArray(2)
+        target.getLocationOnScreen(location)
+        val touchX = screenX - location[0]
+        val touchY = screenY - location[1]
+        dispatchTap(target, touchX, touchY)
+    }
+
+    /** Schickt ein echtes Touch-Down/Up-Paar an die Ziel-View (loest Klicks, Inputs, IME usw. aus). */
+    private fun dispatchTap(target: View, touchX: Float, touchY: Float) {
+        if (clickPending) return
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(
+            downTime, downTime, MotionEvent.ACTION_DOWN,
+            touchX, touchY, 1f, 1f, 0, 1f, 1f, 0, 0
+        )
+        down.source = InputDevice.SOURCE_TOUCHSCREEN
+        val handled = try {
+            target.dispatchTouchEvent(down)
+        } catch (_: Exception) {
+            false
+        } finally {
+            down.recycle()
+        }
+        if (!handled) return
+
+        clickPending = true
+        mainHandler.postDelayed({
+            clickPending = false
+            val up = MotionEvent.obtain(
+                downTime,
+                SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_UP,
+                touchX,
+                touchY,
+                1f, 1f, 0, 1f, 1f, 0, 0
+            )
+            up.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                target.dispatchTouchEvent(up)
+            } catch (_: Exception) {
+            } finally {
+                up.recycle()
+            }
+        }, 70L)
+    }
+
+    private fun isPointOnView(view: View, x: Float, y: Float, extra: Float): Boolean {
+        if (view.visibility != View.VISIBLE || view.width == 0 || view.height == 0) return false
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val left = location[0] - extra
+        val top = location[1] - extra
+        val right = location[0] + view.width + extra
+        val bottom = location[1] + view.height + extra
+        return x in left..right && y in top..bottom
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Downloads (generischer Browser)
+    // ---------------------------------------------------------------------------------------
+
+    private fun startDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimetype: String?
+    ) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                .ifBlank { "download.bin" }
+            val request = DownloadManager.Request(Uri.parse(url))
+            request.setMimeType(mimetype)
+            if (!userAgent.isNullOrBlank()) {
+                request.addRequestHeader("User-Agent", userAgent)
+            }
+            CookieManager.getInstance().getCookie(url)?.let {
+                request.addRequestHeader("Cookie", it)
+            }
+            request.setTitle(fileName)
+            request.setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+
+            val canWritePublic = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || canWritePublic) {
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            } else {
+                request.setDestinationInExternalFilesDir(
+                    this,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    fileName
+                )
+            }
+
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            manager.enqueue(request)
+            toast(getString(R.string.download_started))
+        } catch (_: Exception) {
+            toast(getString(R.string.download_failed))
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Activity-Lebenszyklus
+    // ---------------------------------------------------------------------------------------
+
+    private fun handleBack() {
+        when {
+            fullscreenView != null -> exitFullscreen()
+            toolbarVisible && urlEditing -> stopUrlEditing()
+            toolbarVisible -> hideToolbar()
+            pageFullscreen -> {
+                // Im Direkt-Modus schliesst Zurueck zuerst ein offenes Player-Menue,
+                // erst der naechste Druck verlaesst das Seiten-Vollbild.
+                if (navMode == NavMode.DIRECT && fsFocusState == 2) {
+                    sendBridgeCommand("key", key = "Escape")
+                    return
+                }
+                setPageFullscreen(false)
+                webView.evaluateJavascript(
+                    "(function(){try{if(window.__tvNav&&window.__tvNav.exitFullscreen)window.__tvNav.exitFullscreen();}catch(e){}})();",
+                    null
+                )
+            }
+            webView.canGoBack() -> webView.goBack()
+            else -> finish()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleBack()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveMode()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.resumeTimers()
+        applyImmersiveMode()
+        syncOverlayVisibility()
+    }
+
+    override fun onPause() {
+        // Medien im Hauptdokument pausieren, wenn die App in den Hintergrund geht.
+        webView.evaluateJavascript(
+            "(function(){try{var m=document.querySelectorAll('video,audio');" +
+                "for(var i=0;i<m.length;i++){try{if(!m[i].paused)m[i].pause();}catch(e){}}}catch(e){}})();",
+            null
+        )
+        webView.onPause()
+        webView.pauseTimers()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        shieldDialog?.dismiss()
+        shieldDialog = null
+        avDialog?.dismiss()
+        avDialog = null
+        try {
+            root.removeView(webView)
+            webView.stopLoading()
+            webView.destroy()
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.systemBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
+
+    private fun hideKeyboard(view: View) {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private const val HOME_URL = "https://couchbrowser.local/home"
+        private const val BLOCKED_URL = "https://couchbrowser.local/blocked"
+        private const val ERROR_URL = "https://couchbrowser.local/error"
+        private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
+        private const val KEY_NAV_MODE = "nav_mode"
+        private const val FS_STATE_MARKER = "__tvNavFs:"
+        private val IMAGE_PATH_REGEX =
+            Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")
+        private val TRANSPARENT_GIF: ByteArray =
+            Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", Base64.DEFAULT)
+        private val IPV4_WITH_OPTIONAL_PORT =
+            Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d{1,5})?$")
+        private val ACCENT_COLOR = Color.rgb(255, 179, 0)
+
+        /**
+         * Wird vor jedem Seiten-Skript injiziert (sofern die WebView-Version das unterstuetzt):
+         *  - window.open lahmlegen (zusaetzlich zu setSupportMultipleWindows(false))
+         *  - target="_blank" bei Links und Formularen auf das gleiche Fenster umbiegen
+         *  - typische Werbe-Container ausblenden
+         */
+        private const val DOCUMENT_START_JS = """
+(function () {
+  try { window.open = function () { return null; }; } catch (e) {}
+  try {
+    document.addEventListener('click', function (e) {
+      try {
+        var t = e.target;
+        if (!t || !t.closest) return;
+        var a = t.closest('a[target]');
+        if (a) a.setAttribute('target', '_self');
+        var f = t.closest('form[target]');
+        if (f) f.setAttribute('target', '_self');
+      } catch (err) {}
+    }, true);
+  } catch (e) {}
+  function addCss() {
+    try {
+      if (!document.head) return false;
+      var s = document.createElement('style');
+      s.textContent = 'ins.adsbygoogle,iframe[src*="googlesyndication.com"],iframe[src*="doubleclick.net"]{display:none!important}';
+      document.head.appendChild(s);
+      return true;
+    } catch (e) { return true; }
+  }
+  if (!addCss()) {
+    document.addEventListener('DOMContentLoaded', addCss, { once: true });
+  }
+})();
+"""
+    }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Gegenlaeufig zum Aussenpfad, damit die Aussparung auch ohne fillType (API 24) entsteht. -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M22,9h-7V2H9v7H2v6h7v7h6v-7h7V9zM10.5,10.5v3h3v-3z" />
+</vector>
