@@ -385,6 +385,7 @@ internal object BridgeScript {
   }
 
   function handleCommand(msg) {
+    noteActivity();
     var cmd = msg.__couchNavCmd;
     if (cmd === 'focusStep') {
       if (routeToChild(msg)) return;
@@ -500,6 +501,7 @@ internal object BridgeScript {
   }
 
   function onFocusIn(ev) {
+    noteActivity();
     cancelPendingFocus();
     try {
       var t = ev && ev.target;
@@ -517,23 +519,96 @@ internal object BridgeScript {
     document.addEventListener('focusout', reportFocus, true);
   } catch (e) {}
 
+  // Auto-hide player controls: while a video plays, a lingering focused control
+  // keeps many players from hiding their control bar. After a short idle period
+  // blur the focused control and clear the focus ring so controls can disappear.
+  var lastActivityAt = Date.now();
+  var IDLE_BLUR_MS = 2500;
+  function noteActivity() { lastActivityAt = Date.now(); }
+  try {
+    window.addEventListener('pointerdown', noteActivity, true);
+    window.addEventListener('mousemove', noteActivity, true);
+    window.addEventListener('touchstart', noteActivity, true);
+    window.addEventListener('keydown', noteActivity, true);
+  } catch (e) {}
+
+  function isTextEditable(el) {
+    try {
+      var tag = (el.tagName || '').toLowerCase();
+      if (tag === 'textarea' || tag === 'select') return true;
+      if (el.isContentEditable) return true;
+      if (tag === 'input') {
+        var type = String(el.type || 'text').toLowerCase();
+        return type !== 'button' && type !== 'submit' && type !== 'reset' &&
+               type !== 'checkbox' && type !== 'radio' && type !== 'range' &&
+               type !== 'file' && type !== 'image' && type !== 'color';
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function hasPlayingVideo() {
+    try {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        if (vs[i] && !vs[i].paused && !vs[i].ended && vs[i].readyState > 0) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function idleTick() {
+    try {
+      var a = document.activeElement;
+      if (!a || a === document.body || a === document.documentElement) return;
+      if (Date.now() - lastActivityAt < IDLE_BLUR_MS) return;
+      if (isTextEditable(a)) return;
+      if (inMenuContext(a)) return;
+      if (!hasPlayingVideo()) return;
+      try { a.blur(); } catch (e) {}
+      clearRing();
+      reportNoFocus();
+      lastActivityAt = Date.now();
+    } catch (e) {}
+  }
+  try { setInterval(idleTick, 500); } catch (e) {}
+
+  function isDirectChildSource(src) {
+    try {
+      for (var i = 0; i < window.frames.length; i++) {
+        if (window.frames[i] === src) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   window.addEventListener('message', function (ev) {
     var d = ev && ev.data;
     if (!d || typeof d !== 'object') return;
+    var isTop = window.top === window;
     if (d.__couchNavFocus !== undefined) {
-      if (window.top === window) {
+      if (isTop && isDirectChildSource(ev.source)) {
         var st = Number(d.__couchNavFocus);
         if (!isNaN(st)) logFocus(st);
       }
       return;
     }
     if (d.__couchNavNoFocus !== undefined) {
-      if (window.top === window) {
+      if (isTop && isDirectChildSource(ev.source)) {
         try { console.log(NO_FOCUS_MARKER); } catch (e) {}
       }
       return;
     }
-    if (d.__couchNavCmd) handleCommand(d);
+    if (d.__couchNavCmd) {
+      // Commands come from the app in the top frame itself or are routed down
+      // from the parent frame. Ignore messages from arbitrary frames/pages.
+      if (isTop) {
+        if (ev.source !== window) return;
+      } else {
+        if (ev.source !== window.parent) return;
+      }
+      handleCommand(d);
+    }
   });
 })();
 """

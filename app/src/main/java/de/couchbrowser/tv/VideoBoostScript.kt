@@ -82,11 +82,22 @@ internal object VideoBoostScript {
     window.addEventListener('message', function (e) {
       var d = e && e.data;
       if (!d || typeof d !== 'object') return;
+      var src = e.source;
       if (typeof d.__couchLat === 'number') {
+        // Only accept latency updates from this frame or its parent frame.
+        if (src !== window && src !== window.parent) return;
         setSyncLatency(d.__couchLat);
         broadcastSyncLatency();
       } else if (d.__couchLatNeed) {
-        try { if (e.source) e.source.postMessage({ __couchLat: syncLatency }, '*'); } catch (err) {}
+        // Only answer direct child frames, never arbitrary senders.
+        var isChild = false;
+        try {
+          for (var i = 0; i < window.frames.length; i++) {
+            if (window.frames[i] === src) { isChild = true; break; }
+          }
+        } catch (err) {}
+        if (!isChild) return;
+        try { if (src) src.postMessage({ __couchLat: syncLatency }, '*'); } catch (err2) {}
       }
     });
     if (window.parent && window.parent !== window) {

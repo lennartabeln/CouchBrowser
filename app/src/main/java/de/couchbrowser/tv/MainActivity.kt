@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.setSupportZoom(false)
@@ -310,7 +310,7 @@ class MainActivity : Activity() {
             val failed = request.url?.toString() ?: return
             if (isLocalUrl(failed)) return
             val description = error?.description?.toString()?.takeIf { it.isNotBlank() }
-                ?: "Netzwerkfehler"
+                ?: "Network error"
             showErrorPage(failed, description)
         }
 
@@ -467,7 +467,9 @@ class MainActivity : Activity() {
 
         when (scheme) {
             "tvhome" -> {
-                if (isMainFrame) handleHomeCommand(uri)
+                // Only local app pages may issue tvhome:// commands; remote pages
+                // must not be able to change bookmarks or trigger menu actions.
+                if (isMainFrame && localPage != LocalPage.NONE) handleHomeCommand(uri)
                 return true
             }
             // Internal schemes used by normal web content (e.g. player iframes).

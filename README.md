@@ -8,7 +8,7 @@ which you have permission to use them.
 ## Features
 
 - **WebView with media support**: JavaScript, DOM and database storage, cookies
-  (including third-party), autoplay without gesture requirement, mixed content,
+  (including third-party), autoplay without gesture requirement, passive mixed content (images/media),
   hardware acceleration
 - **System fullscreen for videos**: `onShowCustomView`/`onHideCustomView` with a dedicated
   fullscreen container and Widevine/EME support (`RESOURCE_PROTECTED_MEDIA_ID`) for
