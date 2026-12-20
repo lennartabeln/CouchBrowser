@@ -182,6 +182,22 @@ internal object BridgeScript {
     return toggleVideo(bestVideo());
   }
 
+  // When a muted video is playing and the user presses OK without a focused
+  // control, unmute it instead of pausing (players often show an overlay such
+  // as "Click to Unmute" that is not reachable as a regular tab stop).
+  function unmuteBestIfNeeded() {
+    try {
+      var v = bestVideo();
+      if (!v) return false;
+      if (v.muted && !v.paused && !v.ended) {
+        v.muted = false;
+        try { if (v.volume === 0) v.volume = 1; } catch (e) {}
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function seekLocal(delta) {
     try {
       var v = bestVideo();
@@ -222,7 +238,19 @@ internal object BridgeScript {
       try { if (e.disabled || e.getAttribute('aria-disabled') === 'true') continue; } catch (x) {}
       var ti = null;
       try { ti = e.getAttribute('tabindex'); } catch (x) {}
-      if (ti !== null && Number(ti) < 0) continue;
+      if (ti !== null && Number(ti) < 0) {
+        // Custom player controls/overlays often use role="button" with
+        // tabindex="-1" (e.g. "Click to Unmute"); keep those reachable via
+        // D-pad focus navigation, but skip natively focusable elements
+        // explicitly removed from tab order.
+        var roleNeg = '';
+        try { roleNeg = (e.getAttribute('role') || '').toLowerCase(); } catch (x2) {}
+        var customInteractive = roleNeg === 'button' || roleNeg === 'link' ||
+          roleNeg === 'slider' || roleNeg === 'menuitem' || roleNeg === 'menuitemradio' ||
+          roleNeg === 'menuitemcheckbox' || roleNeg === 'option' || roleNeg === 'tab' ||
+          roleNeg === 'checkbox' || roleNeg === 'radio' || roleNeg === 'switch';
+        if (!customInteractive) continue;
+      }
       var tag = (e.tagName || '').toLowerCase();
       if (tag === 'input' && e.type === 'hidden') continue;
       // Skip large, non-interactive containers (e.g. the player frame itself).
@@ -430,6 +458,7 @@ internal object BridgeScript {
     }
     if (cmd === 'toggle') {
       if (routeToChild(msg)) return;
+      if (unmuteBestIfNeeded()) return;
       if (toggleBest()) return;
       broadcast(msg);
       return;
