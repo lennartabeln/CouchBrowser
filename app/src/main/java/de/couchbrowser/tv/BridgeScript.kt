@@ -636,24 +636,49 @@ internal object BridgeScript {
     return false;
   }
 
+  var lastLeaveActivity = -1;
+  function dispatchIdleLeave() {
+    var opts = { bubbles: false, cancelable: true, view: window, clientX: -1, clientY: -1 };
+    try { window.dispatchEvent(new MouseEvent('mouseleave', opts)); } catch (e) {}
+    try { document.dispatchEvent(new MouseEvent('mouseleave', opts)); } catch (e) {}
+    try { if (document.body) document.body.dispatchEvent(new MouseEvent('mouseleave', opts)); } catch (e) {}
+    try {
+      if (typeof PointerEvent === 'function') {
+        window.dispatchEvent(new PointerEvent('pointerleave', opts));
+        document.dispatchEvent(new PointerEvent('pointerleave', opts));
+      }
+    } catch (e) {}
+    try {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        vs[i].dispatchEvent(new MouseEvent('mouseleave', opts));
+      }
+    } catch (e) {}
+  }
+
   function idleTick() {
     try {
-      var a = document.activeElement;
-      if (!a || a === document.body || a === document.documentElement) return;
       if (Date.now() - lastActivityAt < IDLE_BLUR_MS) return;
-      if (isTextEditable(a)) return;
-      if (inMenuContext(a)) return;
+      var a = document.activeElement;
+      var hasFocus = !!(a && a !== document.body && a !== document.documentElement);
+      if (hasFocus) {
+        if (isTextEditable(a) || inMenuContext(a)) return;
+        // Never blur elements navigated by NavScript (main-page focus / iframe ring).
+        if (a.classList && a.classList.contains('__tv_focus_ring')) return;
+        if (hasPlayingVideo() && isManaged(a)) {
+          try { a.blur(); } catch (e) {}
+          unmarkManaged(a);
+          clearRing();
+          reportNoFocus();
+          a = document.activeElement;
+          hasFocus = !!(a && a !== document.body && a !== document.documentElement);
+        }
+      }
+      if (hasFocus) return;
+      if (lastLeaveActivity === lastActivityAt) return;
       if (!hasPlayingVideo()) return;
-      // Never blur elements navigated by NavScript (main-page focus / iframe ring).
-      if (a.classList && a.classList.contains('__tv_focus_ring')) return;
-      // Only blur elements that were focused through the bridge/pointer controls;
-      // the marker survives visual clearRing() on pointerdown.
-      if (!isManaged(a)) return;
-      try { a.blur(); } catch (e) {}
-      unmarkManaged(a);
-      clearRing();
-      reportNoFocus();
-      lastActivityAt = Date.now();
+      lastLeaveActivity = lastActivityAt;
+      dispatchIdleLeave();
     } catch (e) {}
   }
   try { setInterval(idleTick, 500); } catch (e) {}
