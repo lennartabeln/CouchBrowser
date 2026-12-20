@@ -97,6 +97,7 @@ class MainActivity : Activity() {
     private lateinit var bookmarks: BookmarkStore
     private val mainHandler = Handler(Looper.getMainLooper())
     private val blockedRequests = AtomicInteger(0)
+    private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -179,6 +180,20 @@ class MainActivity : Activity() {
         }
 
         loadHome()
+        maybeAutoUpdateFilters()
+    }
+
+    private fun maybeAutoUpdateFilters() {
+        if (!blocker.enabled || !blocker.isUpdateDue()) return
+        if (!filterUpdateRunning.compareAndSet(false, true)) return
+        Thread {
+            try {
+                blocker.updateFromNetwork()
+            } catch (_: Exception) {
+            } finally {
+                filterUpdateRunning.set(false)
+            }
+        }.start()
     }
 
     // ---------------------------------------------------------------------------------------

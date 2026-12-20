@@ -39,6 +39,13 @@ class AdBlocker(private val context: Context) {
     val ruleCount: Int
         get() = hosts.size
 
+    fun lastUpdateTime(): Long = prefs.getLong(KEY_LAST_UPDATE, 0L)
+
+    fun isUpdateDue(now: Long = System.currentTimeMillis()): Boolean {
+        val last = lastUpdateTime()
+        return last <= 0L || now - last >= UPDATE_INTERVAL_MS
+    }
+
     fun setEnabled(value: Boolean) {
         enabled = value
         prefs.edit().putBoolean(KEY_ENABLED, value).apply()
@@ -78,6 +85,7 @@ class AdBlocker(private val context: Context) {
      * Downloads a hosts list from the network and replaces the stored additional rules.
      * Blocking - call from a background thread.
      */
+    @Synchronized
     fun updateFromNetwork(): UpdateResult {
         var lastError: String? = null
         val merged = HashSet<String>()
@@ -119,6 +127,7 @@ class AdBlocker(private val context: Context) {
                 }
             }
             reload()
+            prefs.edit().putLong(KEY_LAST_UPDATE, System.currentTimeMillis()).apply()
             UpdateResult(true, merged.size, ruleCount, null)
         } catch (e: Exception) {
             UpdateResult(false, 0, ruleCount, e.message ?: e.javaClass.simpleName)
@@ -175,6 +184,8 @@ class AdBlocker(private val context: Context) {
     companion object {
         const val KEY_ENABLED = "adblock_enabled"
         const val USER_FILE = "filter_hosts.txt"
+        const val KEY_LAST_UPDATE = "adblock_last_update"
+        const val UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 
         private val FILTER_URLS = listOf(
             "https://adaway.org/hosts.txt",
