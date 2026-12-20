@@ -565,6 +565,10 @@ internal object BridgeScript {
       if (isTextEditable(a)) return;
       if (inMenuContext(a)) return;
       if (!hasPlayingVideo()) return;
+      // Never blur elements navigated by NavScript (main-page focus / iframe ring).
+      if (a.classList && a.classList.contains('__tv_focus_ring')) return;
+      // Only blur elements marked by the bridge's own focus ring (player controls).
+      if (!(a.classList && a.classList.contains('__couchFocus'))) return;
       try { a.blur(); } catch (e) {}
       clearRing();
       reportNoFocus();
@@ -573,12 +577,23 @@ internal object BridgeScript {
   }
   try { setInterval(idleTick, 500); } catch (e) {}
 
-  function isDirectChildSource(src) {
-    try {
-      for (var i = 0; i < window.frames.length; i++) {
-        if (window.frames[i] === src) return true;
+  function isDescendantFrameSource(src) {
+    if (!src || src === window) return false;
+    var stack = [window];
+    var seen = 0;
+    while (stack.length && seen < 128) {
+      var w = stack.pop();
+      seen++;
+      var n = 0;
+      try { n = w.frames.length; } catch (e) { n = 0; }
+      for (var i = 0; i < n; i++) {
+        var f = null;
+        try { f = w.frames[i]; } catch (e) { continue; }
+        if (!f) continue;
+        if (f === src) return true;
+        stack.push(f);
       }
-    } catch (e) {}
+    }
     return false;
   }
 
@@ -587,14 +602,14 @@ internal object BridgeScript {
     if (!d || typeof d !== 'object') return;
     var isTop = window.top === window;
     if (d.__couchNavFocus !== undefined) {
-      if (isTop && isDirectChildSource(ev.source)) {
+      if (isTop && isDescendantFrameSource(ev.source)) {
         var st = Number(d.__couchNavFocus);
         if (!isNaN(st)) logFocus(st);
       }
       return;
     }
     if (d.__couchNavNoFocus !== undefined) {
-      if (isTop && isDirectChildSource(ev.source)) {
+      if (isTop && isDescendantFrameSource(ev.source)) {
         try { console.log(NO_FOCUS_MARKER); } catch (e) {}
       }
       return;
