@@ -1674,7 +1674,6 @@ class MainActivity : Activity() {
 
     private fun tapWebView(x: Float, y: Float) {
         if (clickPending) return
-        webView.requestFocus()
         dispatchTap(webView, x, y)
     }
 
@@ -1749,10 +1748,6 @@ class MainActivity : Activity() {
         cursorView.pulse()
 
         val target: View = fullscreenView ?: webView
-        if (target === webView) {
-            webView.requestFocus()
-        }
-
         val location = IntArray(2)
         target.getLocationOnScreen(location)
         val touchX = screenX - location[0]
