@@ -1,9 +1,9 @@
 # Couch Browser – Web browser for Android TV / Google TV
 
 A lightweight fullscreen web browser for **Android TV 14 / Google TV 14** based on
-Android WebView. The app is a **general-purpose browser**: it contains no links,
-bookmarks, or special customizations for individual websites. Only open websites for
-which you have permission to use them.
+Android WebView. The app is a **general-purpose browser**: it contains no site-specific
+customizations or embedded content; the default bookmark tiles are ordinary editable
+links. Only open websites for which you have permission to use them.
 
 ## Features
 
@@ -12,7 +12,8 @@ which you have permission to use them.
   hardware acceleration
 - **System fullscreen for videos**: `onShowCustomView`/`onHideCustomView` with a dedicated
   fullscreen container and Widevine/EME support (`RESOURCE_PROTECTED_MEDIA_ID`) for
-  DRM-protected content. The virtual pointer remains active there.
+  DRM-protected content. The virtual pointer remains available there and auto-hides after
+  a short idle period.
 - **Direct D-pad control (default)**: An injected spatial navigation script moves from
   element to element (links, buttons, inputs, videos, iframes), highlights the target
   with a focus outline, and activates it with OK via a real tap.
@@ -45,11 +46,13 @@ which you have permission to use them.
     on/off, Yellow = reload (F5), Blue = direct/pointer mode.
   - **Pointer mode**: toggle via the toolbar or the blue color button; the D-pad moves a
     virtual pointer, OK taps at the pointer position, scrolling happens at the top/bottom
-    screen edge. The pointer can be moved all the way to every screen edge; edge scrolling
-    does not stop the pointer from reaching the top or bottom. There is no floating burger
-    menu icon on web pages; open the toolbar with the Menu button, the red color button, or
-    via the toolbar toggle. In pointer mode, the pointer also remains visible in page
-    fullscreen so player controls can alternatively be tapped with the pointer.
+    screen edge. Scrolling prefers a scrollable element under the pointer (open menus,
+    popups, lists) and falls back to the page only when there is none. The pointer can be
+    moved all the way to every screen edge; edge scrolling does not stop the pointer from
+    reaching the top or bottom. There is no floating burger menu icon on web pages; open
+    the toolbar with the Menu button, the red color button, or via the toolbar toggle. In
+    fullscreen video/page fullscreen, the pointer auto-hides after about 2.5 seconds of
+    inactivity and reappears on the next D-pad/OK input.
 - **A/V sync (audio lead)**: The sync icon in the toolbar adjusts the lead of the second
   audio path during fast playback between 0 and 3000 ms (steps ±20/±100/±500 ms, default
   200 ms, saved in app settings). Changes apply immediately and are smoothed over a few
@@ -84,18 +87,23 @@ which you have permission to use them.
 - **Last page memory**: remembers the last opened web page including its scroll position
   and restores it after an app restart or update; navigating to the home page clears the
   remembered page.
+- **Idle player UI**: while a large video is actually playing, lingering controls are
+  blurred and floating player widgets such as "Copy Embed" are hidden after about 2.5
+  seconds and reappear on user interaction. Small embedded frames report their media
+  state to the parent frame so this also works for cross-origin players.
 - **In-app updater**: checks the project's GitHub releases for a newer version (silently
   at most once every 24 hours, or manually via the update button in the toolbar). If an
-  update is available, the release APK is downloaded, verified against its SHA-256 digest
-  and handed to Android's package installer (including the "install unknown apps"
-  permission flow on Android 8+). Automatic checks can be disabled in the update dialog.
-- **Toolbar**: Back, Forward, Reload, Home, address/search field, bookmark, protection
-  dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
-  below the toolbar shows the button's function.
-- **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults; hold OK
-  on a tile to open a submenu for opening, deleting, or moving the bookmark. In move
-  mode, use the D-pad to reposition it, OK to save, and Back to cancel. Deleted bookmarks
-  can be restored from the Undo bar)
+  update is available, the release APK is downloaded over HTTPS, verified against its
+  SHA-256 digest and size, and handed to Android's package installer (including the
+  "install unknown apps" permission flow on Android 8+). Automatic checks can be
+  disabled in the update dialog; release notes are shown formatted in the dialog.
+- **Toolbar**: left group = Back, Forward, Reload, Home, direct/pointer mode switch;
+  address/search field; right group = bookmark, protection dialog, A/V sync, app update,
+  Close. When focused, a tooltip below the toolbar shows the button's function.
+- **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults for fresh
+  installs; hold OK on a tile to open a submenu with Open, Move bookmark, and Delete
+  bookmark. Move mode highlights the tile and lets you reposition it with the D-pad, save
+  with OK, or cancel with Back. Deleted bookmarks can be restored from the Undo bar)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry
@@ -104,9 +112,9 @@ which you have permission to use them.
 
 | Button | Function |
 |---|---|
-| D-pad | In direct mode: move focus to the next element in the arrow direction; in page fullscreen see above (control bar, menu, seeking). In pointer mode: move the pointer |
-| OK / Enter | Activate or tap the focused element; in page fullscreen without focus, play/pause; in menus, select entry; in the toolbar, edit the address field |
-| Back | Exit system fullscreen → cancel address editing → close toolbar → close open player menu → exit page fullscreen → page back → exit app |
+| D-pad | In direct mode: move focus to the next element in the arrow direction; in page fullscreen see above (control bar, menu, seeking). In pointer mode: move the pointer. In bookmark move mode: reposition the selected bookmark |
+| OK / Enter | Activate or tap the focused element; in page fullscreen without focus, play/pause; in menus, select entry; in the toolbar, edit the address field. On the home page, hold OK on a bookmark tile to open its submenu; in move mode, save the new order |
+| Back | Cancel bookmark move mode → exit system fullscreen → cancel address editing → close toolbar → close open player menu → exit page fullscreen → page back → exit app |
 | Menu or Search button | Open/close toolbar |
 | Red color button | Open/close toolbar |
 | Green color button | Page fullscreen on/off (focused iframe/video fills the screen) |
@@ -147,7 +155,8 @@ git push origin v1.2.0
 The tag's version (without the leading `v`) is passed to Gradle as `versionName`; the
 `versionCode` is derived from it (`major * 10000 + minor * 100 + patch`). The workflow
 builds `app-release.apk`, publishes it as `CouchBrowser.apk` on the GitHub release, and
-generates release notes. The in-app updater always reads the latest release from
+generates release notes from the commit subjects since the previous tag. The in-app
+updater always reads the latest release from
 `https://api.github.com/repos/lennartabeln/CouchBrowser/releases/latest` and prefers the
 `CouchBrowser.apk` asset.
 
@@ -179,9 +188,11 @@ enable release signing for `./gradlew assembleRelease`.
 ```
 app/src/main/java/de/couchbrowser/tv/
   MainActivity.kt   WebView setup, navigation, toolbar, direct/pointer control, fullscreen,
-                    bridge commands for players, dialogs, tooltips, downloads, app updater UI,
+                    bridge commands for players, bookmark dialogs/reorder mode, dialogs,
+                    tooltips, downloads, last-page/scroll restore, app updater UI,
                     stub responses for blocked requests
-  AppUpdater.kt     GitHub release check, version comparison, APK download for in-app updates
+  AppUpdater.kt     GitHub release check, version comparison, HTTPS APK download,
+                    size/SHA-256 verification for in-app updates
   NavScript.kt      Direct mode: spatial navigation, focus outline (incl. iframe outline),
                     focus recovery, page fullscreen (CSS), hiding background tabs
   BridgeScript.kt   Player bridge injected into every frame: focus reporting, focus outline,
@@ -189,8 +200,8 @@ app/src/main/java/de/couchbrowser/tv/
   ShieldScript.kt   Anti-adblock stealth: overlay hiding, neutral ad globals/APIs
   VideoBoostScript.kt  Playback optimizer for fast playback (mini decoder kick)
   AdBlocker.kt      Hosts/domain parser, blocking logic, filter update from the network
-  Bookmarks.kt      Bookmarks (SharedPreferences/JSON) incl. sample entries
-  LocalPages.kt     Home, blocked, and error pages as local HTML
+  Bookmarks.kt      Bookmarks (SharedPreferences/JSON), default entries, undo, reordering
+  LocalPages.kt     Home (bookmark tiles/submenu UI/undo bar), blocked, and error pages
   CursorView.kt     Draws the virtual pointer
 app/src/main/assets/blocklist.txt   built-in blocklist
 app/src/main/res/                    layout, icons, theme, TV banner, launcher icons
@@ -245,21 +256,31 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
 - The in-app updater queries GitHub's latest release API at most once per 24 hours on
-  startup (and on demand from the toolbar update button), compares the release tag with
-  the installed `versionName`, downloads the APK to the app cache, verifies its size and
-  SHA-256 digest against the GitHub release asset metadata (`digest` field) before sharing
-  it with the package installer via `FileProvider` (`de.couchbrowser.tv.fileprovider`). Android
-  requires the `REQUEST_INSTALL_PACKAGES` permission and, on Android 8+, the user's
-  "install unknown apps" approval. Installation can only replace the app if the new APK
-  is signed with the same key as the installed one.
-- Anti-adblock and player detection logic is intentionally generic (no site- or
-  domain-specific rules).
+  startup (and on demand from the toolbar update button; automatic checks can be disabled
+  in the dialog), compares the release tag with the installed `versionName`, downloads the
+  APK over HTTPS to the app cache, verifies its size and SHA-256 digest against the GitHub
+  release asset metadata (`digest` field) and rejects insecure URLs/redirects before
+  sharing it with the package installer via `FileProvider`
+  (`de.couchbrowser.tv.fileprovider`). Android requires the `REQUEST_INSTALL_PACKAGES`
+  permission and, on Android 8+, the user's "install unknown apps" approval. Installation
+  can only replace the app if the new APK is signed with the same key as the installed
+  one.
+- Last-page restore stores the URL and scroll position in app settings (SharedPreferences)
+  and re-applies the scroll offset after the page finishes loading; a remote page cannot
+  navigate to `couchbrowser.local`, and local pages are classified by host and path.
+- In fullscreen video/page fullscreen, the virtual pointer hides after 2.5 seconds without
+  input and reappears on the next D-pad/OK event. `BridgeScript` also auto-hides idle
+  player controls/overlays only when it detects a large playing video, using cross-frame
+  `postMessage` media-state reports; `postMessage` commands are validated against the
+  parent/top frame source. WebView remote debugging is enabled only in debuggable builds.
 - Security hardening: remote pages cannot navigate to the internal `couchbrowser.local`
   host (so they cannot impersonate local pages or trigger `tvhome://` actions); update
   downloads and redirects are restricted to HTTPS and verified against the SHA-256 digest
   from the GitHub release API. WebView file/content access is disabled, SSL errors cancel
   the connection, non-HTTP(S) schemes and popups are blocked, and no JavaScript bridge is
   exposed to web pages.
+- Anti-adblock and player detection logic is intentionally generic (no site- or
+  domain-specific rules).
 - Popup blocking is strict: pages that use `window.open` for legitimate purposes (e.g.
   OAuth login or player themes) may not work as a result.
 - Page fullscreen is purely a CSS presentation in the WebView (not system fullscreen): the
@@ -273,11 +294,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   DRM-protected content depends on the device's WebView/codec support. There are no tabs,
   no voice control, no file upload, and no incognito mode.
 - Build and lint (0 errors, 0 warnings) as well as test runs on an Android TV device were
-  verified: loading a page, focusing the play button, automatic focus recovery onto the
-  embedded player iframe, page fullscreen via OK, focus navigation through the player
-  controls, play/pause, seeking with and without focus, opening and navigating a player
-  settings menu (incl. auto-scroll and category switching), closing the menu and leaving
-  fullscreen via Back, color buttons, pointer mode, address editing only via OK without
-  duplicate input, and playback optimization when switching to 2× (drop rate 27–47 % →
-  6–8 %, effective speed 1.1–1.9× → 2.00×). Other sites, devices, and emulators were not
-  tested individually.
+  verified: loading pages, direct and pointer control, page fullscreen and player controls,
+  menu/list scrolling and scoped navigation, bookmark submenu, D-pad reorder mode,
+  delete/undo, last-page and scroll restore, pointer auto-hide, idle "Copy Embed" hiding
+  only for playing video (including cross-frame), SHA-256 updater flow, color buttons,
+  address editing, and fast-playback optimization. Other sites, devices, and emulators
+  were not tested individually.

@@ -150,6 +150,7 @@ class MainActivity : Activity() {
     private var updateStatusText: TextView? = null
     private var updateDetailsText: TextView? = null
     private var updateActionButton: TextView? = null
+    private var updateAutoCheckBox: CheckBox? = null
     private var updateCheckRunning = false
     private var updateDownloadRunning = false
     private var pendingInstallFile: File? = null
@@ -171,6 +172,7 @@ class MainActivity : Activity() {
     private var undoBookmark: Bookmark? = null
     private var reorderActive = false
     private var reorderUrl: String? = null
+    private var reorderSeq = 0
     private var pendingScrollRestoreUrl: String? = null
     private var pendingScrollRestoreY = 0
     private var navMode = NavMode.DIRECT
@@ -720,6 +722,7 @@ class MainActivity : Activity() {
             return
         }
 
+        reorderSeq++
         reorderActive = false
         reorderUrl = null
         hideToolbar()
@@ -774,6 +777,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadHome() {
+        reorderSeq++
         reorderActive = false
         reorderUrl = null
         hideToolbar()
@@ -794,6 +798,7 @@ class MainActivity : Activity() {
 
     private fun startBookmarkReorder(url: String) {
         if (localPage != LocalPage.HOME) return
+        reorderSeq++
         reorderActive = true
         reorderUrl = url
         webView.evaluateJavascript(
@@ -848,11 +853,12 @@ class MainActivity : Activity() {
 
     private fun confirmBookmarkReorder() {
         if (!reorderActive) return
+        val seq = ++reorderSeq
         webView.evaluateJavascript(
             "(function(){try{return JSON.stringify(window.__tvHomeGetOrder?window.__tvHomeGetOrder():[]);}" +
                 "catch(e){return '[]';}})()"
         ) { raw ->
-            if (isFinishing || isDestroyed) return@evaluateJavascript
+            if (seq != reorderSeq || isFinishing || isDestroyed) return@evaluateJavascript
             val order = ArrayList<String>()
             try {
                 val value = JSONTokener(raw ?: "[]").nextValue()
@@ -880,6 +886,7 @@ class MainActivity : Activity() {
 
     private fun cancelBookmarkReorder() {
         if (!reorderActive) return
+        reorderSeq++
         reorderActive = false
         reorderUrl = null
         loadHome()
@@ -1558,7 +1565,7 @@ class MainActivity : Activity() {
             isChecked = getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean(KEY_UPDATE_AUTO_CHECK, true)
             buttonTintList = ColorStateList.valueOf(ACCENT_COLOR)
-            isFocusable = true
+            isFocusable = false
         }
         val autoParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1583,11 +1590,13 @@ class MainActivity : Activity() {
         updateStatusText = status
         updateDetailsText = details
         updateActionButton = action
+        updateAutoCheckBox = autoCheck
         dialog.setOnDismissListener {
             updateDialog = null
             updateStatusText = null
             updateDetailsText = null
             updateActionButton = null
+            updateAutoCheckBox = null
             syncOverlayVisibility()
         }
         dialog.show()
@@ -1603,6 +1612,7 @@ class MainActivity : Activity() {
         if (label == null) {
             button.visibility = View.GONE
             button.setOnClickListener(null)
+            updateAutoCheckBox?.isFocusable = false
             return
         }
         button.visibility = View.VISIBLE
@@ -1610,6 +1620,8 @@ class MainActivity : Activity() {
         button.isEnabled = enabled
         button.alpha = if (enabled) 1f else 0.4f
         button.setOnClickListener { if (button.isEnabled) onClick?.invoke() }
+        updateAutoCheckBox?.isFocusable = true
+        button.post { if (button.visibility == View.VISIBLE) button.requestFocus() }
     }
 
     private fun bindUpdateAvailable(release: AppUpdater.Release) {
@@ -1631,7 +1643,6 @@ class MainActivity : Activity() {
         configureUpdateAction(getString(R.string.update_download_install)) {
             startUpdateDownload(release)
         }
-        updateActionButton?.post { updateActionButton?.requestFocus() }
     }
 
     private fun formatReleaseNotes(raw: String): String {
