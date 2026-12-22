@@ -90,8 +90,8 @@ which you have permission to use them.
 - **Toolbar**: Back, Forward, Reload, Home, address/search field, bookmark, protection
   dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
   below the toolbar shows the button's function.
-- **Home page** with bookmark tiles (ARD Mediathek, ZDFmediathek, YouTube, Netflix,
-  Prime Video, Disney+ as sample entries, removable at any time by holding OK on a tile)
+- **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults, removable
+  at any time by holding OK on a tile)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry
