@@ -1101,6 +1101,9 @@ class MainActivity : Activity() {
             if (webView.canGoBack()) {
                 hideToolbar()
                 webView.goBack()
+            } else if (localPage != LocalPage.HOME) {
+                hideToolbar()
+                loadHome()
             }
         }
         btnForward.setOnClickListener {
@@ -1285,7 +1288,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateToolbar(forceUrl: Boolean) {
-        val canGoBack = webView.canGoBack()
+        val canGoBack = webView.canGoBack() || localPage != LocalPage.HOME
         val canGoForward = webView.canGoForward()
         btnBack.isEnabled = canGoBack
         btnBack.alpha = if (canGoBack) 1f else 0.35f
@@ -2852,6 +2855,9 @@ class MainActivity : Activity() {
                 )
             }
             webView.canGoBack() -> webView.goBack()
+            // Back from a page (including restored sessions with no history)
+            // returns to the start page instead of leaving the app.
+            localPage != LocalPage.HOME -> loadHome()
             else -> finish()
         }
     }
