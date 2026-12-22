@@ -81,6 +81,8 @@ which you have permission to use them.
   suppressed
 - **Protection against external apps**: `intent://`, `market://`, `tel:`, `whatsapp://`,
   etc. are blocked; only `http(s)` and internal web schemes are allowed
+- **Last page memory**: remembers the last opened web page and restores it after an app
+  restart or update; navigating to the home page clears the remembered page.
 - **In-app updater**: checks the project's GitHub releases for a newer version (silently
   at most once every 24 hours, or manually via the update button in the toolbar). If an
   update is available, the release APK is downloaded and handed to Android's package

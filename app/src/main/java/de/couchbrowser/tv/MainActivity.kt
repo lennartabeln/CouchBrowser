@@ -199,7 +199,13 @@ class MainActivity : Activity() {
             positionCursor()
         }
 
-        loadHome()
+        val lastPage = getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getString(KEY_LAST_PAGE_URL, null)
+        if (!lastPage.isNullOrBlank()) {
+            loadPage(lastPage)
+        } else {
+            loadHome()
+        }
         maybeAutoUpdateFilters()
         maybeAutoCheckForUpdate()
     }
@@ -312,6 +318,13 @@ class MainActivity : Activity() {
             val startedUrl = url ?: return
             currentUrl = startedUrl
             localPage = classify(startedUrl)
+            if (localPage == LocalPage.NONE &&
+                (startedUrl.startsWith("http://") || startedUrl.startsWith("https://"))
+            ) {
+                saveLastPage(startedUrl)
+            } else if (localPage == LocalPage.HOME) {
+                clearLastPage()
+            }
             navReady = false
             if (pageFullscreen) setPageFullscreen(false) else pageFullscreen = false
             progressBar.visibility = View.VISIBLE
@@ -346,6 +359,11 @@ class MainActivity : Activity() {
             if (!url.isNullOrEmpty()) {
                 currentUrl = url
                 localPage = classify(url)
+                if (localPage == LocalPage.NONE &&
+                    (url.startsWith("http://") || url.startsWith("https://"))
+                ) {
+                    saveLastPage(url)
+                }
             }
             if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
         }
@@ -614,13 +632,30 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.NONE
         currentUrl = url
+        saveLastPage(url)
         webView.loadUrl(url)
+    }
+
+    private fun saveLastPage(url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_PAGE_URL, url)
+            .apply()
+    }
+
+    private fun clearLastPage() {
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_PAGE_URL)
+            .apply()
     }
 
     private fun loadHome() {
         hideToolbar()
         localPage = LocalPage.HOME
         currentUrl = HOME_URL
+        clearLastPage()
         val html = LocalPages.renderHome(
             bookmarks.all(),
             blockedRequests.get(),
@@ -2223,6 +2258,11 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (localPage == LocalPage.NONE &&
+            (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
+        ) {
+            saveLastPage(currentUrl)
+        }
         // Pause media in the main document when the app goes to the background.
         webView.evaluateJavascript(
             "(function(){try{var m=document.querySelectorAll('video,audio');" +
@@ -2292,6 +2332,7 @@ class MainActivity : Activity() {
         private const val ERROR_URL = "https://couchbrowser.local/error"
         private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
         private const val KEY_NAV_MODE = "nav_mode"
+        private const val KEY_LAST_PAGE_URL = "last_page_url"
         private const val CURSOR_IDLE_HIDE_MS = 2500L
         private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
         private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
