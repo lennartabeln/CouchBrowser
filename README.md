@@ -91,7 +91,7 @@ which you have permission to use them.
   dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
   below the toolbar shows the button's function.
 - **Home page** with bookmark tiles (ARD Mediathek, ZDFmediathek, YouTube, Netflix,
-  Prime Video, Disney+ as sample entries, removable at any time)
+  Prime Video, Disney+ as sample entries, removable at any time by holding OK on a tile)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry

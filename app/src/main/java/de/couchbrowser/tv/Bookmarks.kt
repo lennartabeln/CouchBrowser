@@ -43,11 +43,13 @@ class BookmarkStore(context: Context) {
         return true
     }
 
-    fun remove(url: String) {
+    fun remove(url: String): Boolean {
         val k = key(url)
-        if (items.removeAll { key(it.url) == k }) {
+        val removed = items.removeAll { key(it.url) == k }
+        if (removed) {
             persist()
         }
+        return removed
     }
 
     private fun cleanTitle(title: String?, url: String): String {
@@ -92,12 +94,9 @@ class BookmarkStore(context: Context) {
         private const val KEY_ITEMS = "items"
 
         private val DEFAULT_BOOKMARKS = listOf(
-            Bookmark("ARD Mediathek", "https://www.ardmediathek.de/"),
-            Bookmark("ZDFmediathek", "https://www.zdf.de/"),
-            Bookmark("YouTube", "https://www.youtube.com/tv"),
-            Bookmark("Netflix", "https://www.netflix.com/"),
-            Bookmark("Prime Video", "https://www.primevideo.com/"),
-            Bookmark("Disney+", "https://www.disneyplus.com/")
+            Bookmark("Movies / TV / Anime • freemediaheckyeah", "https://fmhy.net/video"),
+            Bookmark("Serien Online gratis ansehen & streamen - Kostenloses Streaming | SerienStream", "https://serienstream.to/"),
+            Bookmark("Filme kostenlos streamen – Filmo", "https://filmo.to/")
         )
     }
 }

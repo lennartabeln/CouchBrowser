@@ -77,7 +77,7 @@ object LocalPages {
   .tile { position: relative; }
   .tile a.main {
     display: flex; align-items: center; gap: 12px;
-    height: 96px; padding: 14px 38px 14px 14px;
+    height: 96px; padding: 14px;
     border-radius: 16px; text-decoration: none; color: #fff;
     background: linear-gradient(135deg, #1b2b3e 0%, #131c27 100%);
     border: 2px solid #263a52;
@@ -91,14 +91,6 @@ object LocalPages {
   .meta { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .name { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .host { font-size: 15px; color: #93a6bb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  a.del {
-    position: absolute; top: -9px; right: -9px;
-    width: 34px; height: 34px; border-radius: 17px;
-    background: #2a394c; color: #dbe5ef; border: 2px solid #0b1017;
-    text-decoration: none; font-size: 21px; line-height: 30px; text-align: center;
-    font-weight: 700;
-  }
-  a.del:active { background: #e5484d; color: #fff; }
   .empty {
     max-width: 860px; padding: 22px 24px; border-radius: 16px;
     border: 2px dashed #2d425a; color: #a9bacd; font-size: 19px; line-height: 1.5;
@@ -130,7 +122,7 @@ $tiles
 </div>
 
 <footer>
-  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
+  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Hold OK</b> on a bookmark tile to remove it &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
   <b>Menu or Search button</b> opens the address bar, bookmarks, protection, A/V sync &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
   <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = fullscreen &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
   In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>
@@ -158,12 +150,12 @@ $tiles
         val encoded = enc(url)
         val hue = abs(title.lowercase().hashCode()) % 360
         val letter = esc(title.trim().take(1).uppercase().ifEmpty { "•" })
+        val safeUrl = esc(url)
         return """  <div class="tile">
-    <a class="main" href="tvhome://open?url=$encoded">
+    <a class="main" href="tvhome://open?url=$encoded" data-bookmark-url="$safeUrl">
       <span class="badge" style="background:hsl($hue, 48%, 36%)">$letter</span>
       <span class="meta"><span class="name">$title</span><span class="host">$host</span></span>
     </a>
-    <a class="del" href="tvhome://remove?u=$encoded" title="Remove bookmark">×</a>
   </div>"""
     }
 

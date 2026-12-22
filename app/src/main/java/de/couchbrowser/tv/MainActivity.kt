@@ -107,6 +107,14 @@ class MainActivity : Activity() {
             syncOverlayVisibility()
         }
     }
+    private val okLongPressRunnable: Runnable = Runnable {
+        if (!okLongPressPending) return@Runnable
+        okLongPressPending = false
+        okLongPressTriggered = true
+        if (localPage == LocalPage.HOME) {
+            if (okLongPressPointer) removeBookmarkAtCursor() else removeFocusedBookmark()
+        }
+    }
     private val blockedRequests = AtomicInteger(0)
     private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -130,6 +138,9 @@ class MainActivity : Activity() {
     private var clickPending = false
     private var lastScrollAt = 0L
     private var cursorAutoHidden = false
+    private var okLongPressPending = false
+    private var okLongPressTriggered = false
+    private var okLongPressPointer = false
     private var navMode = NavMode.DIRECT
     private var navReady = false
     private var pageFullscreen = false
@@ -1779,9 +1790,7 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 KeyEvent.KEYCODE_BUTTON_A -> {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        navActivate()
-                    }
+                    handlePrimaryOkKey(event, pointer = false) { navActivate() }
                     return true
                 }
 
@@ -1822,9 +1831,7 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A -> {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    clickAtCursor()
-                }
+                handlePrimaryOkKey(event, pointer = true) { clickAtCursor() }
                 return true
             }
         }
@@ -2103,6 +2110,67 @@ class MainActivity : Activity() {
         )
     }
 
+    /**
+     * Handles OK/Enter for activation. On the home page a long press removes the
+     * bookmark under the focus ring (direct mode) or pointer (pointer mode).
+     */
+    private fun handlePrimaryOkKey(event: KeyEvent, pointer: Boolean, activate: () -> Unit) {
+        if (localPage != LocalPage.HOME) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) activate()
+            return
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (!okLongPressTriggered) {
+                okLongPressPending = true
+                okLongPressPointer = pointer
+                mainHandler.removeCallbacks(okLongPressRunnable)
+                mainHandler.postDelayed(okLongPressRunnable, BOOKMARK_LONG_PRESS_MS)
+            }
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            val wasTriggered = okLongPressTriggered
+            okLongPressPending = false
+            okLongPressTriggered = false
+            okLongPressPointer = false
+            mainHandler.removeCallbacks(okLongPressRunnable)
+            if (!wasTriggered) activate()
+        }
+    }
+
+    private fun removeFocusedBookmark() {
+        webView.evaluateJavascript(
+            "(function(){try{var e=document.querySelector('.__tv_focus_ring[data-bookmark-url]');" +
+                "return e?e.getAttribute('data-bookmark-url'):'';}catch(e){return '';}})()"
+        ) { raw -> handleBookmarkRemovalResult(raw) }
+    }
+
+    private fun removeBookmarkAtCursor() {
+        val width = root.width.toFloat()
+        val height = root.height.toFloat()
+        if (width <= 0f || height <= 0f) return
+        val fx = (cursorX / width).coerceIn(0f, 1f)
+        val fy = (cursorY / height).coerceIn(0f, 1f)
+        webView.evaluateJavascript(
+            "(function(){try{var e=document.elementFromPoint(innerWidth*$fx,innerHeight*$fy);" +
+                "while(e&&e!==document.body){if(e.getAttribute&&e.getAttribute('data-bookmark-url'))" +
+                "return e.getAttribute('data-bookmark-url');e=e.parentElement;}return '';}" +
+                "catch(e){return '';}})()"
+        ) { raw -> handleBookmarkRemovalResult(raw) }
+    }
+
+    private fun handleBookmarkRemovalResult(raw: String?) {
+        if (raw.isNullOrEmpty()) return
+        val url = try {
+            JSONTokener(raw).nextValue() as? String
+        } catch (_: Exception) {
+            null
+        }
+        if (url.isNullOrBlank()) return
+        if (bookmarks.remove(url)) {
+            toast(getString(R.string.bookmark_removed))
+            if (localPage == LocalPage.HOME) loadHome()
+        }
+    }
+
     private fun clickAtCursor() {
         if (clickPending) return
         revealCursorOnInput()
@@ -2334,6 +2402,7 @@ class MainActivity : Activity() {
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_LAST_PAGE_URL = "last_page_url"
         private const val CURSOR_IDLE_HIDE_MS = 2500L
+        private const val BOOKMARK_LONG_PRESS_MS = 700L
         private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
         private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
