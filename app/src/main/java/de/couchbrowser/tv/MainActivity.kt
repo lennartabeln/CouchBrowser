@@ -1495,9 +1495,6 @@ class MainActivity : Activity() {
     private fun maybeAutoCheckForUpdate() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_UPDATE_AUTO_CHECK, true)) return
-        val lastFail = prefs.getLong(KEY_UPDATE_LAST_FAIL, 0L)
-        val now = System.currentTimeMillis()
-        if (lastFail > 0L && now >= lastFail && now - lastFail < UPDATE_FAIL_RETRY_MS) return
         checkForUpdates(manual = false)
     }
 
@@ -2893,6 +2890,7 @@ class MainActivity : Activity() {
         applyImmersiveMode()
         syncOverlayVisibility()
         maybeResumePendingInstall()
+        maybeAutoCheckForUpdate()
     }
 
     override fun onPause() {
@@ -2992,7 +2990,7 @@ class MainActivity : Activity() {
         private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
         private const val KEY_UPDATE_LAST_FAIL = "update_last_fail"
-        private const val UPDATE_FAIL_RETRY_MS = 10L * 60L * 1000L
+
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private const val ACTION_INSTALL_STATUS = "de.couchbrowser.tv.action.INSTALL_STATUS"
         private val IMAGE_PATH_REGEX =
