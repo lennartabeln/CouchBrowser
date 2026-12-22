@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -18,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -47,15 +49,16 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,13 +91,14 @@ class MainActivity : Activity() {
     private lateinit var btnBookmark: ImageButton
     private lateinit var btnShield: ImageButton
     private lateinit var btnSync: ImageButton
+    private lateinit var btnUpdate: ImageButton
     private lateinit var btnNav: ImageButton
     private lateinit var btnClose: ImageButton
-    private lateinit var menuHandle: ImageView
     private lateinit var cursorView: CursorView
 
     private lateinit var blocker: AdBlocker
     private lateinit var bookmarks: BookmarkStore
+    private lateinit var updater: AppUpdater
     private val mainHandler = Handler(Looper.getMainLooper())
     private val blockedRequests = AtomicInteger(0)
     private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -103,6 +107,13 @@ class MainActivity : Activity() {
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var shieldDialog: AlertDialog? = null
     private var avDialog: AlertDialog? = null
+    private var updateDialog: AlertDialog? = null
+    private var updateStatusText: TextView? = null
+    private var updateDetailsText: TextView? = null
+    private var updateActionButton: TextView? = null
+    private var updateCheckRunning = false
+    private var updateDownloadRunning = false
+    private var pendingInstallFile: File? = null
     private var toolbarVisible = false
     private var tooltipAnchor: View? = null
     private var localPage = LocalPage.NONE
@@ -128,6 +139,7 @@ class MainActivity : Activity() {
 
         blocker = AdBlocker(this)
         bookmarks = BookmarkStore(this)
+        updater = AppUpdater(this)
         navMode = if (
             getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getString(KEY_NAV_MODE, null) == NavMode.POINTER.name
@@ -152,9 +164,9 @@ class MainActivity : Activity() {
         btnBookmark = findViewById(R.id.btnBookmark)
         btnShield = findViewById(R.id.btnShield)
         btnSync = findViewById(R.id.btnSync)
+        btnUpdate = findViewById(R.id.btnUpdate)
         btnNav = findViewById(R.id.btnNav)
         btnClose = findViewById(R.id.btnClose)
-        menuHandle = findViewById(R.id.menuHandle)
         cursorView = findViewById(R.id.cursor)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -181,6 +193,7 @@ class MainActivity : Activity() {
 
         loadHome()
         maybeAutoUpdateFilters()
+        maybeAutoCheckForUpdate()
     }
 
     private fun maybeAutoUpdateFilters() {
@@ -737,6 +750,7 @@ class MainActivity : Activity() {
         btnBookmark.setOnClickListener { toggleBookmark() }
         btnShield.setOnClickListener { showShieldDialog() }
         btnSync.setOnClickListener { showAvSyncDialog() }
+        btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
         btnNav.setOnClickListener { toggleNavMode() }
         btnClose.setOnClickListener { hideToolbar() }
 
@@ -880,9 +894,7 @@ class MainActivity : Activity() {
     }
 
     private fun showToolbar() {
-        if (toolbarVisible || fullscreenView != null ||
-            shieldDialog?.isShowing == true || avDialog?.isShowing == true
-        ) return
+        if (toolbarVisible || fullscreenView != null || isAnyDialogShowing()) return
         toolbarVisible = true
         urlEditing = false
         urlInput.keyListener = null
@@ -957,8 +969,12 @@ class MainActivity : Activity() {
         toast(getString(if (added) R.string.bookmark_saved else R.string.bookmark_removed))
     }
 
+    private fun isAnyDialogShowing(): Boolean =
+        shieldDialog?.isShowing == true || avDialog?.isShowing == true ||
+            updateDialog?.isShowing == true
+
     private fun syncOverlayVisibility() {
-        val dialogShowing = shieldDialog?.isShowing == true || avDialog?.isShowing == true
+        val dialogShowing = isAnyDialogShowing()
         toolbar.visibility = if (toolbarVisible) View.VISIBLE else View.GONE
 
         // In fullscreen CustomView and pointer mode the pointer is visible so controls
@@ -967,11 +983,6 @@ class MainActivity : Activity() {
         val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
         val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive
         cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
-
-        val handleVisible = cursorVisible && fullscreenView == null && !pageFullscreen
-        menuHandle.visibility = if (handleVisible) View.VISIBLE else View.GONE
-
-        if (handleVisible) menuHandle.bringToFront()
         if (cursorVisible) cursorView.bringToFront()
     }
 
@@ -980,7 +991,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     private fun showShieldDialog() {
-        if (shieldDialog?.isShowing == true || avDialog?.isShowing == true) return
+        if (isAnyDialogShowing()) return
 
         val pad = dp(22f).toInt()
         val container = LinearLayout(this).apply {
@@ -1080,6 +1091,275 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
+    // App updates (GitHub releases)
+    // ---------------------------------------------------------------------------------------
+
+    private fun maybeAutoCheckForUpdate() {
+        val last = getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getLong(KEY_UPDATE_LAST_CHECK, 0L)
+        if (last > 0L && System.currentTimeMillis() - last < UPDATE_CHECK_INTERVAL_MS) return
+        checkForUpdates(manual = false)
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (updateDownloadRunning) return
+        if (updateCheckRunning) {
+            if (manual) showUpdateDialog()
+            return
+        }
+        if (manual) {
+            showUpdateDialog()
+            updateStatusText?.text = getString(R.string.update_checking)
+            updateDetailsText?.visibility = View.GONE
+            configureUpdateAction(null)
+        }
+        updateCheckRunning = true
+        Thread {
+            val result = updater.checkForUpdate()
+            runOnUiThread {
+                updateCheckRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result.ok) {
+                    getSharedPreferences("settings", Context.MODE_PRIVATE)
+                        .edit()
+                        .putLong(KEY_UPDATE_LAST_CHECK, System.currentTimeMillis())
+                        .apply()
+                }
+                val release = result.release
+                if (result.ok && release != null) {
+                    if (manual) {
+                        if (updateDialog?.isShowing == true) bindUpdateAvailable(release)
+                    } else if (!isAnyDialogShowing()) {
+                        showUpdateDialog()
+                        bindUpdateAvailable(release)
+                    }
+                } else if (result.ok) {
+                    if (manual && updateDialog?.isShowing == true) bindUpdateUpToDate()
+                } else {
+                    if (manual && updateDialog?.isShowing == true) {
+                        bindUpdateError(result.error ?: "Unknown error")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog() {
+        if (updateDialog?.isShowing == true) return
+        val pad = dp(22f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(8f).toInt(), pad, 0)
+        }
+
+        val status = TextView(this).apply {
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            setLineSpacing(dp(3f), 1f)
+            text = getString(R.string.update_checking)
+        }
+        container.addView(status)
+
+        val details = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#C3D0DE"))
+            setLineSpacing(dp(3f), 1f)
+            setPadding(0, dp(10f).toInt(), 0, 0)
+            visibility = View.GONE
+        }
+        container.addView(details)
+
+        val action = makeDialogButton(getString(R.string.update_check_now))
+        action.visibility = View.GONE
+        val actionParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            dp(52f).toInt()
+        ).apply {
+            topMargin = dp(16f).toInt()
+        }
+        container.addView(action, actionParams)
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.update_title)
+            .setView(container)
+            .setNegativeButton(R.string.shield_close, null)
+            .create()
+        updateDialog = dialog
+        updateStatusText = status
+        updateDetailsText = details
+        updateActionButton = action
+        dialog.setOnDismissListener {
+            updateDialog = null
+            updateStatusText = null
+            updateDetailsText = null
+            updateActionButton = null
+            syncOverlayVisibility()
+        }
+        dialog.show()
+        syncOverlayVisibility()
+    }
+
+    private fun configureUpdateAction(
+        label: String?,
+        enabled: Boolean = true,
+        onClick: (() -> Unit)? = null
+    ) {
+        val button = updateActionButton ?: return
+        if (label == null) {
+            button.visibility = View.GONE
+            button.setOnClickListener(null)
+            return
+        }
+        button.visibility = View.VISIBLE
+        button.text = label
+        button.isEnabled = enabled
+        button.alpha = if (enabled) 1f else 0.4f
+        button.setOnClickListener { if (button.isEnabled) onClick?.invoke() }
+    }
+
+    private fun bindUpdateAvailable(release: AppUpdater.Release) {
+        updateStatusText?.text = getString(
+            R.string.update_available,
+            release.versionName,
+            updater.currentVersionName()
+        )
+        val details = updateDetailsText
+        val notes = release.notes.take(1500)
+        if (details != null) {
+            if (notes.isBlank()) {
+                details.visibility = View.GONE
+            } else {
+                details.text = notes
+                details.visibility = View.VISIBLE
+            }
+        }
+        configureUpdateAction(getString(R.string.update_download_install)) {
+            startUpdateDownload(release)
+        }
+        updateActionButton?.post { updateActionButton?.requestFocus() }
+    }
+
+    private fun bindUpdateUpToDate() {
+        updateStatusText?.text =
+            getString(R.string.update_up_to_date, updater.currentVersionName())
+        updateDetailsText?.visibility = View.GONE
+        configureUpdateAction(getString(R.string.update_check_now)) {
+            checkForUpdates(manual = true)
+        }
+    }
+
+    private fun bindUpdateError(error: String) {
+        updateStatusText?.text = getString(R.string.update_check_failed, error)
+        updateDetailsText?.visibility = View.GONE
+        configureUpdateAction(getString(R.string.update_check_now)) {
+            checkForUpdates(manual = true)
+        }
+    }
+
+    private fun startUpdateDownload(release: AppUpdater.Release) {
+        if (updateDownloadRunning) return
+        updateDownloadRunning = true
+        updateDetailsText?.visibility = View.GONE
+        updateStatusText?.text = getString(R.string.update_downloading_unknown)
+        configureUpdateAction(null)
+        Thread {
+            val result = updater.downloadApk(release) { downloaded, total ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val status = updateStatusText ?: return@runOnUiThread
+                    if (total > 0L) {
+                        val percent = ((downloaded * 100L) / total).coerceIn(0L, 100L).toInt()
+                        status.text = getString(R.string.update_downloading, percent)
+                    } else {
+                        status.text = getString(R.string.update_downloading_unknown)
+                    }
+                }
+            }
+            runOnUiThread {
+                updateDownloadRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val file = result.file
+                if (result.ok && file != null) {
+                    updateStatusText?.text = getString(R.string.update_install_started)
+                    configureUpdateAction(null)
+                    installApk(file)
+                } else {
+                    updateStatusText?.text = getString(
+                        R.string.update_download_failed,
+                        result.error ?: "Unknown error"
+                    )
+                    configureUpdateAction(getString(R.string.update_check_now)) {
+                        checkForUpdates(manual = true)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun installApk(file: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallFile = file
+            val message = getString(
+                R.string.update_install_permission,
+                getString(R.string.app_name)
+            )
+            updateStatusText?.text = message
+            toast(message)
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                } catch (e: Exception) {
+                    updateStatusText?.text = getString(
+                        R.string.update_install_failed,
+                        e.message ?: "?"
+                    )
+                }
+            }
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            updateStatusText?.text = getString(R.string.update_install_started)
+            startActivity(intent)
+            pendingInstallFile = null
+        } catch (e: Exception) {
+            updateStatusText?.text = getString(
+                R.string.update_install_failed,
+                e.message ?: "?"
+            )
+            toast(getString(R.string.update_install_failed, e.message ?: "?"))
+            configureUpdateAction(getString(R.string.update_check_now)) {
+                checkForUpdates(manual = true)
+            }
+        }
+    }
+
+    private fun maybeResumePendingInstall() {
+        val file = pendingInstallFile ?: return
+        if (!file.exists()) {
+            pendingInstallFile = null
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) return
+        installApk(file)
+    }
+
+    // ---------------------------------------------------------------------------------------
     // A/V sync (audio lead of the second audio path during fast playback)
     // ---------------------------------------------------------------------------------------
 
@@ -1098,7 +1378,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAvSyncDialog() {
-        if (avDialog?.isShowing == true || shieldDialog?.isShowing == true) return
+        if (isAnyDialogShowing()) return
 
         val pad = dp(22f).toInt()
         val container = LinearLayout(this).apply {
@@ -1210,7 +1490,7 @@ class MainActivity : Activity() {
     private fun setupToolbarTooltips() {
         val buttons = listOf(
             btnBack, btnForward, btnReload, btnHome, btnBookmark,
-            btnShield, btnSync, btnNav, btnClose
+            btnShield, btnSync, btnUpdate, btnNav, btnClose
         )
         for (button in buttons) {
             button.setOnFocusChangeListener { view, hasFocus ->
@@ -1236,6 +1516,7 @@ class MainActivity : Activity() {
             }
             R.id.btnShield -> getString(R.string.tip_shield)
             R.id.btnSync -> getString(R.string.tip_sync)
+            R.id.btnUpdate -> getString(R.string.tip_update)
             R.id.btnNav -> getString(
                 if (navMode == NavMode.DIRECT) R.string.tip_nav_direct else R.string.tip_nav_pointer
             )
@@ -1307,7 +1588,7 @@ class MainActivity : Activity() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_PROG_RED -> {
-                    if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                    if (fullscreenView == null && !isAnyDialogShowing()) {
                         if (toolbarVisible) hideToolbar() else showToolbar()
                     }
                     return true
@@ -1317,15 +1598,13 @@ class MainActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_YELLOW -> {
-                    if (fullscreenView == null && shieldDialog?.isShowing != true &&
-                        avDialog?.isShowing != true
-                    ) {
+                    if (fullscreenView == null && !isAnyDialogShowing()) {
                         reloadCurrentPage()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_BLUE -> {
-                    if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                    if (fullscreenView == null && !isAnyDialogShowing()) {
                         toggleNavMode()
                     }
                     return true
@@ -1334,9 +1613,7 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 (event.keyCode == KeyEvent.KEYCODE_F5 || event.keyCode == KeyEvent.KEYCODE_REFRESH)
             ) {
-                if (fullscreenView == null && shieldDialog?.isShowing != true &&
-                    avDialog?.isShowing != true
-                ) {
+                if (fullscreenView == null && !isAnyDialogShowing()) {
                     reloadCurrentPage()
                 }
                 return true
@@ -1346,7 +1623,7 @@ class MainActivity : Activity() {
         // Menu/Search button always opens the toolbar.
         if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
             if (event.action == KeyEvent.ACTION_UP) {
-                if (fullscreenView == null && shieldDialog?.isShowing != true && avDialog?.isShowing != true) {
+                if (fullscreenView == null && !isAnyDialogShowing()) {
                     if (toolbarVisible) hideToolbar() else showToolbar()
                 }
             }
@@ -1707,19 +1984,17 @@ class MainActivity : Activity() {
         if (width <= 0f || height <= 0f) return
 
         val margin = dp(6f)
-        var nx = (cursorX + dx).coerceIn(margin, width - margin)
-        var ny = (cursorY + dy).coerceIn(margin, height - margin)
+        val nx = (cursorX + dx).coerceIn(margin, (width - margin).coerceAtLeast(margin))
+        val ny = (cursorY + dy).coerceIn(margin, (height - margin).coerceAtLeast(margin))
 
         // Edge scrolling only outside fullscreen: in fullscreen the player controls
-        // lie exactly at the bottom edge and must remain reachable.
+        // lie exactly at the bottom edge and must remain reachable. The pointer
+        // itself keeps moving all the way to the screen edges while scrolling.
         if (!pageFullscreen && fullscreenView == null) {
             val edge = dp(64f)
-            if (dy < 0f && cursorY <= edge && ny < cursorY) {
-                // Further up at the top edge: scroll the page.
-                ny = cursorY.coerceAtMost(edge)
+            if (dy < 0f && ny <= edge) {
                 scrollPage(-1)
-            } else if (dy > 0f && cursorY >= height - edge && ny > cursorY) {
-                ny = cursorY.coerceAtLeast(height - edge)
+            } else if (dy > 0f && ny >= height - edge) {
                 scrollPage(1)
             }
         }
@@ -1749,16 +2024,6 @@ class MainActivity : Activity() {
         root.getLocationOnScreen(rootLocation)
         val screenX = cursorX + rootLocation[0]
         val screenY = cursorY + rootLocation[1]
-
-        // The menu handle is native and is triggered here via a hit test.
-        if (fullscreenView == null &&
-            menuHandle.visibility == View.VISIBLE &&
-            isPointOnView(menuHandle, screenX, screenY, dp(8f))
-        ) {
-            cursorView.pulse()
-            showToolbar()
-            return
-        }
 
         cursorView.pulse()
 
@@ -1807,17 +2072,6 @@ class MainActivity : Activity() {
                 up.recycle()
             }
         }, 70L)
-    }
-
-    private fun isPointOnView(view: View, x: Float, y: Float, extra: Float): Boolean {
-        if (view.visibility != View.VISIBLE || view.width == 0 || view.height == 0) return false
-        val location = IntArray(2)
-        view.getLocationOnScreen(location)
-        val left = location[0] - extra
-        val top = location[1] - extra
-        val right = location[0] + view.width + extra
-        val bottom = location[1] + view.height + extra
-        return x in left..right && y in top..bottom
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1913,6 +2167,7 @@ class MainActivity : Activity() {
         webView.resumeTimers()
         applyImmersiveMode()
         syncOverlayVisibility()
+        maybeResumePendingInstall()
     }
 
     override fun onPause() {
@@ -1933,6 +2188,8 @@ class MainActivity : Activity() {
         shieldDialog = null
         avDialog?.dismiss()
         avDialog = null
+        updateDialog?.dismiss()
+        updateDialog = null
         try {
             root.removeView(webView)
             webView.stopLoading()
@@ -1983,6 +2240,8 @@ class MainActivity : Activity() {
         private const val ERROR_URL = "https://couchbrowser.local/error"
         private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
         private const val KEY_NAV_MODE = "nav_mode"
+        private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
+        private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private val IMAGE_PATH_REGEX =
             Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")

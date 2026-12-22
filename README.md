@@ -45,8 +45,11 @@ which you have permission to use them.
     on/off, Yellow = reload (F5), Blue = direct/pointer mode.
   - **Pointer mode**: toggle via the toolbar or the blue color button; the D-pad moves a
     virtual pointer, OK taps at the pointer position, scrolling happens at the top/bottom
-    screen edge. In pointer mode, the pointer also remains visible in page fullscreen so
-    player controls can alternatively be tapped with the pointer.
+    screen edge. The pointer can be moved all the way to every screen edge; edge scrolling
+    does not stop the pointer from reaching the top or bottom. There is no floating burger
+    menu icon on web pages; open the toolbar with the Menu button, the red color button, or
+    via the toolbar toggle. In pointer mode, the pointer also remains visible in page
+    fullscreen so player controls can alternatively be tapped with the pointer.
 - **A/V sync (audio lead)**: The sync icon in the toolbar adjusts the lead of the second
   audio path during fast playback between 0 and 3000 ms (steps ±20/±100/±500 ms, default
   200 ms, saved in app settings). Changes apply immediately and are smoothed over a few
@@ -78,9 +81,13 @@ which you have permission to use them.
   suppressed
 - **Protection against external apps**: `intent://`, `market://`, `tel:`, `whatsapp://`,
   etc. are blocked; only `http(s)` and internal web schemes are allowed
+- **In-app updater**: checks the project's GitHub releases for a newer version (silently
+  at most once every 24 hours, or manually via the update button in the toolbar). If an
+  update is available, the release APK is downloaded and handed to Android's package
+  installer (including the "install unknown apps" permission flow on Android 8+).
 - **Toolbar**: Back, Forward, Reload, Home, address/search field, bookmark, protection
-  dialog, A/V sync, direct/pointer mode switch, Close; when focused, a tooltip below the
-  toolbar shows the button's function.
+  dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
+  below the toolbar shows the button's function.
 - **Home page** with bookmark tiles (ARD Mediathek, ZDFmediathek, YouTube, Netflix,
   Prime Video, Disney+ as sample entries, removable at any time)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
@@ -121,6 +128,39 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`
 (already built and additionally placed as `CouchBrowser-debug.apk` in the project folder).
 
+## Releases and in-app updates
+
+Releases are built and published by `.github/workflows/release.yml`. Push a version tag
+such as `v1.2.0` to start the workflow:
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The tag's version (without the leading `v`) is passed to Gradle as `versionName`; the
+`versionCode` is derived from it (`major * 10000 + minor * 100 + patch`). The workflow
+builds `app-release.apk`, publishes it as `CouchBrowser.apk` on the GitHub release, and
+generates release notes. The in-app updater always reads the latest release from
+`https://api.github.com/repos/lennartabeln/CouchBrowser/releases/latest` and prefers the
+`CouchBrowser.apk` asset.
+
+For updates to install over an existing installation, every release must be signed with
+the same stable key. Add these repository secrets in GitHub (Settings → Secrets and
+variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded release keystore (`.jks`/`.keystore`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Key alias |
+| `ANDROID_KEY_PASSWORD` | Key password |
+
+If the keystore secret is missing, the workflow still builds and signs with a temporary
+debug key (with a warning), which is only suitable for testing. Locally, the same
+environment variables (`KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`)
+enable release signing for `./gradlew assembleRelease`.
+
 ## Installing (sideloading)
 
 1. Enable developer options and **USB/network debugging** on the TV/Google TV device.
@@ -133,8 +173,9 @@ The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`
 ```
 app/src/main/java/de/couchbrowser/tv/
   MainActivity.kt   WebView setup, navigation, toolbar, direct/pointer control, fullscreen,
-                    bridge commands for players, dialogs, tooltips, downloads,
+                    bridge commands for players, dialogs, tooltips, downloads, app updater UI,
                     stub responses for blocked requests
+  AppUpdater.kt     GitHub release check, version comparison, APK download for in-app updates
   NavScript.kt      Direct mode: spatial navigation, focus outline (incl. iframe outline),
                     focus recovery, page fullscreen (CSS), hiding background tabs
   BridgeScript.kt   Player bridge injected into every frame: focus reporting, focus outline,
@@ -193,6 +234,13 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   same update runs automatically in the background at app start when protection is enabled
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
+- The in-app updater queries GitHub's latest release API at most once per 24 hours on
+  startup (and on demand from the toolbar update button), compares the release tag with
+  the installed `versionName`, downloads the APK to the app cache, and shares it with the
+  package installer via `FileProvider` (`de.couchbrowser.tv.fileprovider`). Android
+  requires the `REQUEST_INSTALL_PACKAGES` permission and, on Android 8+, the user's
+  "install unknown apps" approval. Installation can only replace the app if the new APK
+  is signed with the same key as the installed one.
 - Anti-adblock and player detection logic is intentionally generic (no site- or
   domain-specific rules).
 - Popup blocking is strict: pages that use `window.open` for legitimate purposes (e.g.

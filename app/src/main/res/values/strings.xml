@@ -14,7 +14,6 @@
     <string name="av_sync_title">A/V Sync</string>
     <string name="av_sync_info">Audio lead: %1$d ms\n\nDuring fast playback, audio is played ahead through a second audio path by this amount (adjustable up to 3000 ms, applies immediately). Increase it if audio lags behind video; decrease it if audio comes too early. Default: 200 ms.</string>
     <string name="av_sync_reset">Default (200 ms)</string>
-    <string name="cd_menu">Open menu</string>
     <string name="url_hint">Address or search term</string>
     <string name="tip_back">Back to previous page</string>
     <string name="tip_forward">Forward to next page</string>
@@ -28,6 +27,8 @@
     <string name="tip_sync">A/V sync (audio lead during fast playback)</string>
     <string name="tip_nav_direct">Control: Direct (D-pad) – OK switches to pointer</string>
     <string name="tip_nav_pointer">Control: Pointer – OK switches to direct</string>
+    <string name="cd_update">App update</string>
+    <string name="tip_update">App update – check for a newer version</string>
     <string name="tip_close">Close toolbar</string>
 
     <string name="shield_title">Ad &amp; Popup Blocker</string>
@@ -56,6 +57,20 @@
     <string name="nav_mode_direct">Control: Direct (D-pad)</string>
     <string name="nav_mode_pointer">Control: Pointer</string>
     <string name="invalid_url">Invalid address</string>
+
+    <string name="update_title">App Update</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_check_now">Check again</string>
+    <string name="update_up_to_date">You are up to date (version %1$s).</string>
+    <string name="update_check_failed">Update check failed: %1$s</string>
+    <string name="update_available">Version %1$s is available (installed: %2$s).</string>
+    <string name="update_download_install">Download &amp; install</string>
+    <string name="update_downloading">Downloading update… %1$d %%</string>
+    <string name="update_downloading_unknown">Downloading update…</string>
+    <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_install_permission">Please allow “%1$s” to install unknown apps, then confirm the installation.</string>
+    <string name="update_install_failed">Could not start the installer: %1$s</string>
+    <string name="update_install_started">Opening installer…</string>
 
     <string name="bookmark_saved">Bookmark saved</string>
     <string name="bookmark_removed">Bookmark removed</string>

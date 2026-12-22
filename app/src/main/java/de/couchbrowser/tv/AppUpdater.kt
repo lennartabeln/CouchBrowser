@@ -1,0 +1,250 @@
+package de.couchbrowser.tv
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Checks the project's GitHub releases for a newer version and downloads the
+ * release APK. Network access is blocking; call from a background thread.
+ */
+class AppUpdater(context: Context) {
+
+    private val context: Context = context.applicationContext ?: context
+
+    data class Release(
+        val versionName: String,
+        val tagName: String,
+        val notes: String,
+        val apkUrl: String,
+        val apkName: String,
+        val apkSize: Long,
+        val htmlUrl: String
+    )
+
+    data class CheckResult(
+        val ok: Boolean,
+        val release: Release?,
+        val error: String?
+    )
+
+    data class DownloadResult(
+        val ok: Boolean,
+        val file: File?,
+        val error: String?
+    )
+
+    fun currentVersionName(): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
+    } catch (_: Exception) {
+        "0"
+    }
+
+    /** Returns ok=true, release=null when the installed version is up to date. */
+    fun checkForUpdate(): CheckResult {
+        return try {
+            val connection = openConnection(RELEASES_API_URL, "application/vnd.github+json")
+            try {
+                val code = connection.responseCode
+                if (code == 404) {
+                    return CheckResult(false, null, "No published release found")
+                }
+                if (code !in 200..299) {
+                    return CheckResult(false, null, "HTTP $code")
+                }
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(body)
+                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                    return CheckResult(true, null, null)
+                }
+                val tag = json.optString("tag_name").trim()
+                val version = tag.removePrefix("v").removePrefix("V").trim()
+                if (version.isEmpty()) {
+                    return CheckResult(false, null, "Release has no version tag")
+                }
+                val assets = json.optJSONArray("assets")
+                var apkUrl: String? = null
+                var apkName = ""
+                var apkSize = 0L
+                var fallbackUrl: String? = null
+                var fallbackName = ""
+                var fallbackSize = 0L
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name")
+                        val url = asset.optString("browser_download_url")
+                        if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
+                        val size = asset.optLong("size", 0L)
+                        // Prefer the stable asset name used by the release workflow.
+                        if (name.equals("CouchBrowser.apk", ignoreCase = true)) {
+                            apkUrl = url
+                            apkName = name
+                            apkSize = size
+                            break
+                        }
+                        if (fallbackUrl == null) {
+                            fallbackUrl = url
+                            fallbackName = name
+                            fallbackSize = size
+                        }
+                    }
+                }
+                if (apkUrl == null) {
+                    apkUrl = fallbackUrl
+                    apkName = fallbackName
+                    apkSize = fallbackSize
+                }
+                if (apkUrl == null) {
+                    return CheckResult(false, null, "The latest release does not contain an APK")
+                }
+
+                val release = Release(
+                    versionName = version,
+                    tagName = tag,
+                    notes = json.optString("body").trim(),
+                    apkUrl = apkUrl,
+                    apkName = apkName,
+                    apkSize = apkSize,
+                    htmlUrl = json.optString("html_url")
+                )
+                val newer = compareVersions(version, currentVersionName()) > 0
+                CheckResult(true, if (newer) release else null, null)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            CheckResult(false, null, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun updateFile(): File {
+        val dir = File(context.cacheDir, "updates")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "CouchBrowser-update.apk")
+    }
+
+    /**
+     * Downloads the release APK into the cache directory. [onProgress] receives
+     * (downloadedBytes, totalBytes) from the calling background thread; total can be 0.
+     */
+    fun downloadApk(
+        release: Release,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> }
+    ): DownloadResult {
+        val dest = updateFile()
+        val tmp = File(dest.parentFile, dest.name + ".part")
+        return try {
+            tmp.delete()
+            val connection = openConnection(release.apkUrl, "application/octet-stream, */*")
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) return DownloadResult(false, null, "HTTP $code")
+                val headerLength = connection.getHeaderField("Content-Length")
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?: 0L
+                val total = if (headerLength > 0L) headerLength else release.apkSize
+                var downloaded = 0L
+                var lastPercent = -1
+                onProgress(0L, total)
+                connection.inputStream.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (downloaded > MAX_DOWNLOAD_BYTES) {
+                                throw IOException("Update file is too large")
+                            }
+                            val percent = if (total > 0L) {
+                                ((downloaded * 100L) / total).toInt()
+                            } else {
+                                -1
+                            }
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(downloaded, total)
+                            }
+                        }
+                    }
+                }
+                if (downloaded <= 0L) throw IOException("Downloaded file is empty")
+                if (tmp.length() < 1024L) throw IOException("Downloaded file is invalid")
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                DownloadResult(true, dest, null)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            DownloadResult(false, null, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun openConnection(url: String, accept: String): HttpURLConnection {
+        var current = URL(url)
+        var redirects = 0
+        while (true) {
+            val connection = (current.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty(
+                    "User-Agent",
+                    "CouchBrowser/${currentVersionName()} (Android TV)"
+                )
+                setRequestProperty("Accept", accept)
+            }
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
+                    throw IOException("HTTP $code")
+                }
+                current = URL(current, location)
+                redirects++
+                continue
+            }
+            return connection
+        }
+    }
+
+    companion object {
+        const val GITHUB_OWNER = "lennartabeln"
+        const val GITHUB_REPO = "CouchBrowser"
+        const val RELEASES_API_URL =
+            "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+        private const val MAX_REDIRECTS = 5
+        private const val MAX_DOWNLOAD_BYTES = 200L * 1024L * 1024L
+
+        /** Compares dotted numeric version strings (leading "v" and suffixes are ignored). */
+        fun compareVersions(a: String, b: String): Int {
+            fun parts(value: String): List<Int> =
+                value.trim()
+                    .removePrefix("v").removePrefix("V")
+                    .substringBefore('-').substringBefore('+')
+                    .split('.')
+                    .map { it.toIntOrNull() ?: 0 }
+            val first = parts(a)
+            val second = parts(b)
+            val count = maxOf(first.size, second.size)
+            for (i in 0 until count) {
+                val left = first.getOrElse(i) { 0 }
+                val right = second.getOrElse(i) { 0 }
+                if (left != right) return left.compareTo(right)
+            }
+            return 0
+        }
+    }
+}
