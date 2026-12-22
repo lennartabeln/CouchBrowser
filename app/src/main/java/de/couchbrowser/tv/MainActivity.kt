@@ -180,6 +180,11 @@ class MainActivity : Activity() {
     private var pendingScrollRestoreY = 0
     private var navMode = NavMode.DIRECT
     private var navReady = false
+    private var navInFlight = false
+    private var navGeneration = 0
+    private val navPendingTaps = java.util.ArrayDeque<String>()
+    private var navPendingRepeat: String? = null
+    private var navRepeatSeen = false
     private var pageFullscreen = false
     private var fsFocusState = 0
     private var urlEditing = false
@@ -385,6 +390,7 @@ class MainActivity : Activity() {
                 clearLastPage()
             }
             navReady = false
+            resetNavQueue()
             if (pageFullscreen) setPageFullscreen(false) else pageFullscreen = false
             progressBar.visibility = View.VISIBLE
             if (toolbarVisible) updateToolbar(forceUrl = false)
@@ -2170,7 +2176,9 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
-                        handleFullscreenPad(event.keyCode)
+                        handleFullscreenPad(event.keyCode, event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
                     }
                     return true
                 }
@@ -2187,13 +2195,21 @@ class MainActivity : Activity() {
 
                 KeyEvent.KEYCODE_CHANNEL_UP,
                 KeyEvent.KEYCODE_PAGE_UP -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) sendBridgeCommand("seek", delta = -30)
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        sendBridgeCommand("seek", delta = -30, repeat = event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
                     return true
                 }
 
                 KeyEvent.KEYCODE_CHANNEL_DOWN,
                 KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) sendBridgeCommand("seek", delta = 30)
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        sendBridgeCommand("seek", delta = 30, repeat = event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
                     return true
                 }
             }
@@ -2210,12 +2226,15 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
+                        val repeat = event.repeatCount > 0
                         when (event.keyCode) {
-                            KeyEvent.KEYCODE_DPAD_UP -> runNav("move(0,-1)")
-                            KeyEvent.KEYCODE_DPAD_DOWN -> runNav("move(0,1)")
-                            KeyEvent.KEYCODE_DPAD_LEFT -> runNav("move(-1,0)")
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> runNav("move(1,0)")
+                            KeyEvent.KEYCODE_DPAD_UP -> runNav("move(0,-1)", repeat)
+                            KeyEvent.KEYCODE_DPAD_DOWN -> runNav("move(0,1)", repeat)
+                            KeyEvent.KEYCODE_DPAD_LEFT -> runNav("move(-1,0)", repeat)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> runNav("move(1,0)", repeat)
                         }
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
                     }
                     return true
                 }
@@ -2230,13 +2249,21 @@ class MainActivity : Activity() {
 
                 KeyEvent.KEYCODE_CHANNEL_UP,
                 KeyEvent.KEYCODE_PAGE_UP -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) runNav("scrollPage(-1)")
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        runNav("scrollPage(-1)", event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
                     return true
                 }
 
                 KeyEvent.KEYCODE_CHANNEL_DOWN,
                 KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) runNav("scrollPage(1)")
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        runNav("scrollPage(1)", event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
                     return true
                 }
             }
@@ -2288,7 +2315,7 @@ class MainActivity : Activity() {
      * - Otherwise (0 = nothing focused, 3 = other control): Left/Right seeks
      *   (+/- 10 s), Up/Down moves focus into the controls.
      */
-    private fun handleFullscreenPad(keyCode: Int) {
+    private fun handleFullscreenPad(keyCode: Int, repeat: Boolean) {
         when (fsFocusState) {
             2 -> {
                 val key = when (keyCode) {
@@ -2297,30 +2324,30 @@ class MainActivity : Activity() {
                     KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
                     else -> "ArrowRight"
                 }
-                sendBridgeCommand("key", key = key)
+                sendBridgeCommand("key", key = key, repeat = repeat)
             }
             4 -> {
                 when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10)
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10)
-                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1)
-                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1)
+                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1, repeat = repeat)
                 }
             }
             1 -> {
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN ->
-                        sendBridgeCommand("focusStep", dir = 1)
+                        sendBridgeCommand("focusStep", dir = 1, repeat = repeat)
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP ->
-                        sendBridgeCommand("focusStep", dir = -1)
+                        sendBridgeCommand("focusStep", dir = -1, repeat = repeat)
                 }
             }
             else -> {
                 when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10)
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10)
-                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1)
-                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1)
+                    KeyEvent.KEYCODE_DPAD_LEFT -> sendBridgeCommand("seek", delta = -10, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> sendBridgeCommand("seek", delta = 10, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_UP -> sendBridgeCommand("focusStep", dir = -1, repeat = repeat)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> sendBridgeCommand("focusStep", dir = 1, repeat = repeat)
                 }
             }
         }
@@ -2334,10 +2361,16 @@ class MainActivity : Activity() {
     }
 
     /** Sends a generic command to the bridge (focused frame or all frames). */
-    private fun sendBridgeCommand(cmd: String, dir: Int = 0, delta: Int = 0, key: String = "") {
+    private fun sendBridgeCommand(
+        cmd: String,
+        dir: Int = 0,
+        delta: Int = 0,
+        key: String = "",
+        repeat: Boolean = false
+    ) {
         val js = "(function(){try{window.postMessage({__couchNavCmd:'" + cmd +
             "',dir:" + dir + ",delta:" + delta + ",key:'" + key + "'},'*');}catch(e){}})()"
-        webView.evaluateJavascript(js, null)
+        enqueueNavJs(js, repeat)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2389,7 +2422,7 @@ class MainActivity : Activity() {
     }
 
     /** Executes a function of window.__tvNav; re-injects the script if needed. */
-    private fun runNav(call: String) {
+    private fun runNav(call: String, repeat: Boolean = false) {
         val js = if (navReady) {
             "(function(){try{if(window.__tvNav){window.__tvNav." + call + ";}}catch(e){}})();"
         } else {
@@ -2397,8 +2430,68 @@ class MainActivity : Activity() {
                 "if(window.__tvNav){window.__tvNav.setMode('direct',false);window.__tvNav." + call + ";}" +
                 "}catch(e){}})();"
         }
-        webView.evaluateJavascript(js, null)
         navReady = true
+        enqueueNavJs(js, repeat)
+    }
+
+    /**
+     * Keeps at most one navigation command in flight in the WebView. Key-repeat
+     * commands overwrite each other and are dropped on key-up, so releasing a
+     * held D-pad button never replays a backlog of queued moves.
+     */
+    private fun enqueueNavJs(js: String, repeat: Boolean) {
+        if (repeat) {
+            navRepeatSeen = true
+            navPendingRepeat = js
+            if (navInFlight) return
+            navPendingRepeat = null
+            sendNavJs(js)
+            return
+        }
+        if (navPendingTaps.size >= 3) navPendingTaps.removeFirst()
+        navPendingTaps.addLast(js)
+        if (!navInFlight) {
+            sendNavJs(navPendingTaps.removeFirst())
+        }
+    }
+
+    private fun sendNavJs(js: String) {
+        navInFlight = true
+        val generation = navGeneration
+        webView.evaluateJavascript(js) {
+            if (generation != navGeneration) return@evaluateJavascript
+            navInFlight = false
+            if (isFinishing || isDestroyed) {
+                navPendingTaps.clear()
+                navPendingRepeat = null
+                return@evaluateJavascript
+            }
+            if (navPendingTaps.isNotEmpty()) {
+                sendNavJs(navPendingTaps.removeFirst())
+            } else {
+                val repeat = navPendingRepeat
+                navPendingRepeat = null
+                if (repeat != null) sendNavJs(repeat)
+            }
+        }
+    }
+
+    private fun clearPendingNavRepeat() {
+        navPendingRepeat = null
+        // Releasing a held D-pad key also drops any press that was still
+        // waiting behind an in-flight command, so movement stops immediately.
+        if (navRepeatSeen) {
+            navPendingTaps.clear()
+            navRepeatSeen = false
+        }
+    }
+
+    private fun resetNavQueue() {
+        navGeneration++
+        navInFlight = false
+        navPendingTaps.clear()
+        navPendingRepeat = null
+        navRepeatSeen = false
     }
 
     private fun navActivate() {
@@ -2779,6 +2872,7 @@ class MainActivity : Activity() {
         super.onResume()
         webView.onResume()
         webView.resumeTimers()
+        resetNavQueue()
         applyImmersiveMode()
         syncOverlayVisibility()
         maybeResumePendingInstall()
