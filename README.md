@@ -81,17 +81,19 @@ which you have permission to use them.
   suppressed
 - **Protection against external apps**: `intent://`, `market://`, `tel:`, `whatsapp://`,
   etc. are blocked; only `http(s)` and internal web schemes are allowed
-- **Last page memory**: remembers the last opened web page and restores it after an app
-  restart or update; navigating to the home page clears the remembered page.
+- **Last page memory**: remembers the last opened web page including its scroll position
+  and restores it after an app restart or update; navigating to the home page clears the
+  remembered page.
 - **In-app updater**: checks the project's GitHub releases for a newer version (silently
   at most once every 24 hours, or manually via the update button in the toolbar). If an
-  update is available, the release APK is downloaded and handed to Android's package
-  installer (including the "install unknown apps" permission flow on Android 8+).
+  update is available, the release APK is downloaded, verified against its SHA-256 digest
+  and handed to Android's package installer (including the "install unknown apps"
+  permission flow on Android 8+). Automatic checks can be disabled in the update dialog.
 - **Toolbar**: Back, Forward, Reload, Home, address/search field, bookmark, protection
   dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
   below the toolbar shows the button's function.
 - **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults, removable
-  at any time by holding OK on a tile)
+  at any time by holding OK on a tile, with an Undo bar after removal)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry

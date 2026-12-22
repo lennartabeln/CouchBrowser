@@ -71,9 +71,12 @@
     <string name="update_install_permission">Please allow “%1$s” to install unknown apps, then confirm the installation.</string>
     <string name="update_install_failed">Could not start the installer: %1$s</string>
     <string name="update_install_started">Opening installer…</string>
+    <string name="update_verified_opening">Update verified (SHA-256). Opening installer…</string>
+    <string name="update_auto_check">Check for updates automatically</string>
 
     <string name="bookmark_saved">Bookmark saved</string>
     <string name="bookmark_removed">Bookmark removed</string>
+    <string name="bookmark_restored">Bookmark restored</string>
     <string name="bookmark_not_possible">This page cannot be saved as a bookmark.</string>
     <string name="blocked_toast">Blocked: %1$s (ad &amp; tracking filter)</string>
     <string name="ssl_error">Connection aborted: invalid SSL certificate.</string>

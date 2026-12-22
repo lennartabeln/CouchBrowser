@@ -647,6 +647,10 @@ internal object BridgeScript {
   }
 
   var lastLeaveAt = 0;
+  var descendantMediaPlaying = false;
+  var descendantMediaAt = 0;
+  var lastMediaReported = false;
+  var lastMediaReportAt = 0;
   function dispatchIdleLeave() {
     var opts = { bubbles: false, cancelable: true, view: window, clientX: -1, clientY: -1 };
     try { window.dispatchEvent(new MouseEvent('mouseleave', opts)); } catch (e) {}
@@ -684,26 +688,16 @@ internal object BridgeScript {
     return false;
   }
 
-  function hasLargeEmbeddedFrame() {
+  function reportMediaState() {
     try {
-      var vw = window.innerWidth || 1;
-      var vh = window.innerHeight || 1;
-      var frames = document.querySelectorAll('iframe,frame');
-      for (var i = 0; i < frames.length; i++) {
-        var f = frames[i];
-        if (!f) continue;
-        try {
-          var cs = getComputedStyle(f);
-          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
-        } catch (e) {}
-        var r = f.getBoundingClientRect();
-        if (!r || r.width <= 0 || r.height <= 0) continue;
-        var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
-        var h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
-        if ((w * h) >= (vw * vh * 0.3)) return true;
-      }
+      if (window.top === window) return;
+      var playing = hasLargePlayingVideo();
+      var now = Date.now();
+      if (playing === lastMediaReported && now - lastMediaReportAt < 2000) return;
+      lastMediaReported = playing;
+      lastMediaReportAt = now;
+      window.top.postMessage({ __couchMediaPlaying: playing ? 1 : 0 }, '*');
     } catch (e) {}
-    return false;
   }
 
   // Hide small floating player widgets (e.g. "Copy Embed") that stay visible
@@ -750,6 +744,7 @@ internal object BridgeScript {
 
   function idleTick() {
     try {
+      reportMediaState();
       var now = Date.now();
       if (now - lastActivityAt < IDLE_BLUR_MS) return;
       var a = document.activeElement;
@@ -770,8 +765,9 @@ internal object BridgeScript {
       }
       if (!hasFocus && ringEl) clearRing();
       if (hasFocus && !navRingFocus) return;
-      var playing = hasLargePlayingVideo();
-      if (!playing && !hasLargeEmbeddedFrame()) return;
+      var playing = hasLargePlayingVideo() ||
+        (descendantMediaPlaying && now - descendantMediaAt < 5000);
+      if (!playing) return;
       // Repeat periodically while idle so controls that are re-shown by the
       // player without user input (e.g. stream events) are hidden again too.
       if (now - lastLeaveAt < IDLE_BLUR_MS) return;
@@ -806,6 +802,13 @@ internal object BridgeScript {
     var d = ev && ev.data;
     if (!d || typeof d !== 'object') return;
     var isTop = window.top === window;
+    if (d.__couchMediaPlaying !== undefined) {
+      if (isTop && isDescendantFrameSource(ev.source)) {
+        descendantMediaPlaying = !!Number(d.__couchMediaPlaying);
+        descendantMediaAt = Date.now();
+      }
+      return;
+    }
     if (d.__couchNavFocus !== undefined) {
       if (isTop && isDescendantFrameSource(ev.source)) {
         var st = Number(d.__couchNavFocus);

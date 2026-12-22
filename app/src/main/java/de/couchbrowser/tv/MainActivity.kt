@@ -108,11 +108,32 @@ class MainActivity : Activity() {
         }
     }
     private val okLongPressRunnable: Runnable = Runnable {
-        if (!okLongPressPending) return@Runnable
-        okLongPressPending = false
-        okLongPressTriggered = true
+        if (!okPressActive || okPressTimerFired) return@Runnable
+        okPressTimerFired = true
+        okPressAwaitingLookup = true
+        val seq = okPressSeq
+        val pointer = okPressPointer
+        queryBookmarkTarget(pointer) { url ->
+            if (seq != okPressSeq) return@queryBookmarkTarget
+            okPressAwaitingLookup = false
+            if (!url.isNullOrBlank()) {
+                removeBookmarkByUrl(url)
+                if (!okPressKeyDown) resetOkPress()
+            } else {
+                // Not a bookmark tile: behave like a normal OK activation.
+                resetOkPress()
+                if (pointer) clickAtCursor() else navActivate()
+            }
+        }
+    }
+    private val undoHideRunnable: Runnable = Runnable {
+        undoBookmark = null
         if (localPage == LocalPage.HOME) {
-            if (okLongPressPointer) removeBookmarkAtCursor() else removeFocusedBookmark()
+            webView.evaluateJavascript(
+                "(function(){try{var b=document.getElementById('undoBar');" +
+                    "if(b&&b.parentNode)b.parentNode.removeChild(b);}catch(e){}})();",
+                null
+            )
         }
     }
     private val blockedRequests = AtomicInteger(0)
@@ -138,9 +159,15 @@ class MainActivity : Activity() {
     private var clickPending = false
     private var lastScrollAt = 0L
     private var cursorAutoHidden = false
-    private var okLongPressPending = false
-    private var okLongPressTriggered = false
-    private var okLongPressPointer = false
+    private var okPressSeq = 0
+    private var okPressActive = false
+    private var okPressKeyDown = false
+    private var okPressPointer = false
+    private var okPressTimerFired = false
+    private var okPressAwaitingLookup = false
+    private var undoBookmark: Bookmark? = null
+    private var pendingScrollRestoreUrl: String? = null
+    private var pendingScrollRestoreY = 0
     private var navMode = NavMode.DIRECT
     private var navReady = false
     private var pageFullscreen = false
@@ -210,10 +237,12 @@ class MainActivity : Activity() {
             positionCursor()
         }
 
-        val lastPage = getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getString(KEY_LAST_PAGE_URL, null)
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val lastPage = prefs.getString(KEY_LAST_PAGE_URL, null)
         if (!lastPage.isNullOrBlank()) {
-            loadPage(lastPage)
+            pendingScrollRestoreUrl = lastPage
+            pendingScrollRestoreY = prefs.getInt(KEY_LAST_PAGE_SCROLL, 0).coerceAtLeast(0)
+            loadPage(lastPage, resetScroll = false)
         } else {
             loadHome()
         }
@@ -332,7 +361,14 @@ class MainActivity : Activity() {
             if (localPage == LocalPage.NONE &&
                 (startedUrl.startsWith("http://") || startedUrl.startsWith("https://"))
             ) {
-                saveLastPage(startedUrl)
+                val restore = pendingScrollRestoreUrl
+                if (restore != null && samePageUrl(startedUrl, restore)) {
+                    saveLastPage(startedUrl, pendingScrollRestoreY)
+                } else {
+                    pendingScrollRestoreUrl = null
+                    pendingScrollRestoreY = 0
+                    saveLastPage(startedUrl, 0)
+                }
             } else if (localPage == LocalPage.HOME) {
                 clearLastPage()
             }
@@ -362,18 +398,43 @@ class MainActivity : Activity() {
                 autoFocus = navMode == NavMode.DIRECT && !toolbarVisible
             )
             applyAvSync()
+            if (localPage == LocalPage.NONE) {
+                var restoreY = 0
+                val restoreUrl = pendingScrollRestoreUrl
+                if (restoreUrl != null && samePageUrl(finishedUrl, restoreUrl)) {
+                    restoreY = pendingScrollRestoreY
+                    pendingScrollRestoreUrl = null
+                    pendingScrollRestoreY = 0
+                }
+                if (restoreY <= 0) {
+                    val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    val savedUrl = prefs.getString(KEY_LAST_PAGE_URL, null)
+                    if (!savedUrl.isNullOrBlank() && samePageUrl(finishedUrl, savedUrl)) {
+                        restoreY = prefs.getInt(KEY_LAST_PAGE_SCROLL, 0).coerceAtLeast(0)
+                    }
+                }
+                if (restoreY > 0) applyScrollRestore(restoreY)
+            }
             if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // Keep current URL updated for History API navigation (SPA) as well.
             if (!url.isNullOrEmpty()) {
+                val changed = !samePageUrl(url, currentUrl)
                 currentUrl = url
                 localPage = classify(url)
                 if (localPage == LocalPage.NONE &&
                     (url.startsWith("http://") || url.startsWith("https://"))
                 ) {
-                    saveLastPage(url)
+                    val restore = pendingScrollRestoreUrl
+                    if (restore != null && samePageUrl(url, restore)) {
+                        // Keep the saved scroll position while restoring the last page.
+                    } else if (changed) {
+                        pendingScrollRestoreUrl = null
+                        pendingScrollRestoreY = 0
+                        saveLastPage(url, 0)
+                    }
                 }
             }
             if (toolbarVisible) updateToolbar(forceUrl = !urlInput.hasFocus())
@@ -454,6 +515,13 @@ class MainActivity : Activity() {
             }
             if (message.startsWith(BridgeScript.NO_FOCUS_MARKER)) {
                 fsFocusState = 0
+                return true
+            }
+            if (message.startsWith(SCROLL_MARKER)) {
+                val y = message.substring(SCROLL_MARKER.length).trim().toIntOrNull()
+                if (y != null && localPage == LocalPage.NONE) {
+                    saveScrollPosition(currentUrl, y.coerceAtLeast(0))
+                }
                 return true
             }
             return false
@@ -583,10 +651,8 @@ class MainActivity : Activity() {
         when (uri.host?.lowercase()) {
             "open" -> uri.getQueryParameter("url")?.let { loadPage(it) }
             "search" -> uri.getQueryParameter("q")?.let { loadPage(it) }
-            "remove" -> uri.getQueryParameter("u")?.let {
-                bookmarks.remove(it)
-                loadHome()
-            }
+            "remove" -> uri.getQueryParameter("u")?.let { removeBookmarkByUrl(it) }
+            "undo" -> undoLastRemovedBookmark()
             "home" -> loadHome()
             "back" -> if (webView.canGoBack()) webView.goBack() else loadHome()
             "retry" -> uri.getQueryParameter("url")?.let { loadPage(it) }
@@ -618,7 +684,7 @@ class MainActivity : Activity() {
         return SEARCH_PREFIX + URLEncoder.encode(text, "UTF-8")
     }
 
-    private fun loadPage(input: String?) {
+    private fun loadPage(input: String?, resetScroll: Boolean = true) {
         if (input.isNullOrBlank()) return
         val url = normalizeInput(input) ?: return
         val uri = try {
@@ -643,22 +709,51 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.NONE
         currentUrl = url
-        saveLastPage(url)
+        if (resetScroll) {
+            pendingScrollRestoreUrl = null
+            pendingScrollRestoreY = 0
+            saveLastPage(url, 0)
+        }
         webView.loadUrl(url)
     }
 
-    private fun saveLastPage(url: String) {
+    private fun applyScrollRestore(restoreY: Int) {
+        if (restoreY <= 0) return
+        webView.evaluateJavascript(
+            "(function(y){function apply(){try{window.scrollTo({top:y,left:0,behavior:'instant'});}" +
+                "catch(e){try{window.scrollTo(0,y);}catch(e2){}}}" +
+                "apply();setTimeout(apply,200);setTimeout(apply,600);setTimeout(apply,1200);})($restoreY);",
+            null
+        )
+    }
+
+    private fun samePageUrl(a: String, b: String): Boolean {
+        val first = a.trim().substringBefore('#').trimEnd('/')
+        val second = b.trim().substringBefore('#').trimEnd('/')
+        return first.equals(second, ignoreCase = true)
+    }
+
+    private fun saveLastPage(url: String, scrollY: Int) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LAST_PAGE_URL, url)
+            .putInt(KEY_LAST_PAGE_SCROLL, scrollY.coerceAtLeast(0))
             .apply()
+    }
+
+    private fun saveScrollPosition(url: String, scrollY: Int) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (!samePageUrl(prefs.getString(KEY_LAST_PAGE_URL, null) ?: "", url)) return
+        prefs.edit().putInt(KEY_LAST_PAGE_SCROLL, scrollY.coerceAtLeast(0)).apply()
     }
 
     private fun clearLastPage() {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_LAST_PAGE_URL)
+            .remove(KEY_LAST_PAGE_SCROLL)
             .apply()
     }
 
@@ -666,14 +761,35 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.HOME
         currentUrl = HOME_URL
+        pendingScrollRestoreUrl = null
+        pendingScrollRestoreY = 0
         clearLastPage()
         val html = LocalPages.renderHome(
             bookmarks.all(),
             blockedRequests.get(),
             blocker.ruleCount,
-            blocker.enabled
+            blocker.enabled,
+            undoBookmark?.title
         )
         webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
+    }
+
+    private fun removeBookmarkByUrl(url: String) {
+        val removed = bookmarks.take(url) ?: return
+        undoBookmark = removed
+        mainHandler.removeCallbacks(undoHideRunnable)
+        mainHandler.postDelayed(undoHideRunnable, UNDO_TIMEOUT_MS)
+        toast(getString(R.string.bookmark_removed))
+        if (localPage == LocalPage.HOME) loadHome()
+    }
+
+    private fun undoLastRemovedBookmark() {
+        val bookmark = undoBookmark ?: return
+        undoBookmark = null
+        mainHandler.removeCallbacks(undoHideRunnable)
+        bookmarks.add(bookmark)
+        toast(getString(R.string.bookmark_restored))
+        if (localPage == LocalPage.HOME) loadHome()
     }
 
     private fun showBlockedPage(host: String) {
@@ -1182,8 +1298,9 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     private fun maybeAutoCheckForUpdate() {
-        val last = getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getLong(KEY_UPDATE_LAST_CHECK, 0L)
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_UPDATE_AUTO_CHECK, true)) return
+        val last = prefs.getLong(KEY_UPDATE_LAST_CHECK, 0L)
         if (last > 0L && System.currentTimeMillis() - last < UPDATE_CHECK_INTERVAL_MS) return
         checkForUpdates(manual = false)
     }
@@ -1266,6 +1383,29 @@ class MainActivity : Activity() {
         }
         container.addView(action, actionParams)
 
+        val autoCheck = CheckBox(this).apply {
+            text = getString(R.string.update_auto_check)
+            textSize = 16f
+            setTextColor(Color.parseColor("#C3D0DE"))
+            isChecked = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean(KEY_UPDATE_AUTO_CHECK, true)
+            buttonTintList = ColorStateList.valueOf(ACCENT_COLOR)
+            isFocusable = true
+        }
+        val autoParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = dp(10f).toInt()
+        }
+        container.addView(autoCheck, autoParams)
+        autoCheck.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_UPDATE_AUTO_CHECK, isChecked)
+                .apply()
+        }
+
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.update_title)
             .setView(container)
@@ -1311,7 +1451,7 @@ class MainActivity : Activity() {
             updater.currentVersionName()
         )
         val details = updateDetailsText
-        val notes = release.notes.take(1500)
+        val notes = formatReleaseNotes(release.notes)
         if (details != null) {
             if (notes.isBlank()) {
                 details.visibility = View.GONE
@@ -1324,6 +1464,23 @@ class MainActivity : Activity() {
             startUpdateDownload(release)
         }
         updateActionButton?.post { updateActionButton?.requestFocus() }
+    }
+
+    private fun formatReleaseNotes(raw: String): String {
+        var text = raw.replace("\r\n", "\n").trim()
+        if (text.isEmpty()) return ""
+        text = Regex("\\[([^\\]]+)\\]\\(([^)]+)\\)").replace(text) { match ->
+            val label = match.groupValues[1]
+            val url = match.groupValues[2]
+            if (label == url) label else "$label ($url)"
+        }
+        text = Regex("\\*\\*(.+?)\\*\\*").replace(text, "$1")
+        text = Regex("__(.+?)__").replace(text, "$1")
+        text = Regex("`([^`]+)`").replace(text, "$1")
+        text = Regex("(?m)^#{1,6}\\s*").replace(text, "")
+        text = Regex("(?m)^\\s*[*+]\\s+").replace(text, "• ")
+        text = text.replace(Regex("\\n{3,}"), "\n\n")
+        return text.take(1500)
     }
 
     private fun bindUpdateUpToDate() {
@@ -1367,7 +1524,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val file = result.file
                 if (result.ok && file != null) {
-                    updateStatusText?.text = getString(R.string.update_install_started)
+                    updateStatusText?.text = getString(R.string.update_verified_opening)
                     configureUpdateAction(null)
                     installApk(file)
                 } else {
@@ -2119,55 +2276,69 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) activate()
             return
         }
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            if (!okLongPressTriggered) {
-                okLongPressPending = true
-                okLongPressPointer = pointer
-                mainHandler.removeCallbacks(okLongPressRunnable)
-                mainHandler.postDelayed(okLongPressRunnable, BOOKMARK_LONG_PRESS_MS)
-            }
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            val wasTriggered = okLongPressTriggered
-            okLongPressPending = false
-            okLongPressTriggered = false
-            okLongPressPointer = false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.repeatCount != 0) return
+            resetOkPress()
+            okPressActive = true
+            okPressKeyDown = true
+            okPressPointer = pointer
             mainHandler.removeCallbacks(okLongPressRunnable)
-            if (!wasTriggered) activate()
+            mainHandler.postDelayed(okLongPressRunnable, BOOKMARK_LONG_PRESS_MS)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            if (!okPressActive) return
+            okPressKeyDown = false
+            mainHandler.removeCallbacks(okLongPressRunnable)
+            if (!okPressTimerFired) {
+                val ptr = okPressPointer
+                resetOkPress()
+                if (ptr) clickAtCursor() else activate()
+            } else if (!okPressAwaitingLookup) {
+                resetOkPress()
+            }
         }
     }
 
-    private fun removeFocusedBookmark() {
-        webView.evaluateJavascript(
-            "(function(){try{var e=document.querySelector('.__tv_focus_ring[data-bookmark-url]');" +
-                "return e?e.getAttribute('data-bookmark-url'):'';}catch(e){return '';}})()"
-        ) { raw -> handleBookmarkRemovalResult(raw) }
+    private fun resetOkPress() {
+        okPressSeq++
+        okPressActive = false
+        okPressKeyDown = false
+        okPressPointer = false
+        okPressTimerFired = false
+        okPressAwaitingLookup = false
+        mainHandler.removeCallbacks(okLongPressRunnable)
     }
 
-    private fun removeBookmarkAtCursor() {
-        val width = root.width.toFloat()
-        val height = root.height.toFloat()
-        if (width <= 0f || height <= 0f) return
-        val fx = (cursorX / width).coerceIn(0f, 1f)
-        val fy = (cursorY / height).coerceIn(0f, 1f)
-        webView.evaluateJavascript(
-            "(function(){try{var e=document.elementFromPoint(innerWidth*$fx,innerHeight*$fy);" +
+    private fun queryBookmarkTarget(pointer: Boolean, callback: (String?) -> Unit) {
+        val js: String
+        if (pointer) {
+            val width = root.width.toFloat()
+            val height = root.height.toFloat()
+            if (width <= 0f || height <= 0f) {
+                callback(null)
+                return
+            }
+            val fx = (cursorX / width).coerceIn(0f, 1f)
+            val fy = (cursorY / height).coerceIn(0f, 1f)
+            js = "(function(){try{var e=document.elementFromPoint(innerWidth*$fx,innerHeight*$fy);" +
                 "while(e&&e!==document.body){if(e.getAttribute&&e.getAttribute('data-bookmark-url'))" +
                 "return e.getAttribute('data-bookmark-url');e=e.parentElement;}return '';}" +
                 "catch(e){return '';}})()"
-        ) { raw -> handleBookmarkRemovalResult(raw) }
-    }
-
-    private fun handleBookmarkRemovalResult(raw: String?) {
-        if (raw.isNullOrEmpty()) return
-        val url = try {
-            JSONTokener(raw).nextValue() as? String
-        } catch (_: Exception) {
-            null
+        } else {
+            js = "(function(){try{var e=document.querySelector('.__tv_focus_ring[data-bookmark-url]');" +
+                "return e?e.getAttribute('data-bookmark-url'):'';}catch(e){return '';}})()"
         }
-        if (url.isNullOrBlank()) return
-        if (bookmarks.remove(url)) {
-            toast(getString(R.string.bookmark_removed))
-            if (localPage == LocalPage.HOME) loadHome()
+        webView.evaluateJavascript(js) { raw ->
+            if (isFinishing || isDestroyed) {
+                callback(null)
+                return@evaluateJavascript
+            }
+            val value = try {
+                if (raw.isNullOrEmpty() || raw == "null") null
+                else JSONTokener(raw).nextValue() as? String
+            } catch (_: Exception) {
+                null
+            }
+            callback(value)
         }
     }
 
@@ -2329,7 +2500,17 @@ class MainActivity : Activity() {
         if (localPage == LocalPage.NONE &&
             (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
         ) {
-            saveLastPage(currentUrl)
+            val url = currentUrl
+            val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (!samePageUrl(prefs.getString(KEY_LAST_PAGE_URL, null) ?: "", url)) {
+                saveLastPage(url, 0)
+            }
+            webView.evaluateJavascript(
+                "(function(){try{return Math.round(window.scrollY||window.pageYOffset||0);}catch(e){return 0;}})()"
+            ) { raw ->
+                val y = raw?.trim()?.toIntOrNull()
+                if (y != null) saveScrollPosition(url, y)
+            }
         }
         // Pause media in the main document when the app goes to the background.
         webView.evaluateJavascript(
@@ -2401,8 +2582,12 @@ class MainActivity : Activity() {
         private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_LAST_PAGE_URL = "last_page_url"
+        private const val KEY_LAST_PAGE_SCROLL = "last_page_scroll"
+        private const val KEY_UPDATE_AUTO_CHECK = "update_auto_check"
         private const val CURSOR_IDLE_HIDE_MS = 2500L
-        private const val BOOKMARK_LONG_PRESS_MS = 700L
+        private const val BOOKMARK_LONG_PRESS_MS = 450L
+        private const val UNDO_TIMEOUT_MS = 7000L
+        private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
         private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
@@ -2434,6 +2619,21 @@ class MainActivity : Activity() {
         if (f) f.setAttribute('target', '_self');
       } catch (err) {}
     }, true);
+  } catch (e) {}
+  try {
+    if (window.top === window) {
+      var scrollTimer = 0;
+      window.addEventListener('scroll', function () {
+        if (scrollTimer) clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(function () {
+          scrollTimer = 0;
+          try {
+            var y = Math.round(window.scrollY || window.pageYOffset || 0);
+            console.log('__tvScroll:' + y);
+          } catch (err) {}
+        }, 150);
+      }, { passive: true });
+    }
   } catch (e) {}
   function addCss() {
     try {

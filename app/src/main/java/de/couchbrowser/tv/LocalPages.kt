@@ -20,11 +20,20 @@ object LocalPages {
 
     fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    fun renderHome(bookmarks: List<Bookmark>, blockedRequests: Int, rules: Int, enabled: Boolean): String {
+    fun renderHome(
+        bookmarks: List<Bookmark>,
+        blockedRequests: Int,
+        rules: Int,
+        enabled: Boolean,
+        undoTitle: String? = null
+    ): String {
         val tiles = if (bookmarks.isEmpty()) {
             """<div class="empty">No bookmarks yet. Open a page and press the star button in the top menu to save it here.</div>"""
         } else {
             bookmarks.joinToString("\n") { bookmark -> renderTile(bookmark) }
+        }
+        val undoBar = if (undoTitle.isNullOrBlank()) "" else {
+            """<div class="undo-bar" id="undoBar"><span>Bookmark removed: <b>${esc(undoTitle)}</b></span><a class="undo-btn" href="tvhome://undo">Undo</a></div>"""
         }
 
         return """<!doctype html>
@@ -72,7 +81,7 @@ object LocalPages {
   .section small { font-size: 16px; font-weight: 400; color: #8fa3b8; }
   .grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-    gap: 16px; max-width: 1500px;
+    gap: 30px 16px; max-width: 1500px;
   }
   .tile { position: relative; }
   .tile a.main {
@@ -83,6 +92,27 @@ object LocalPages {
     border: 2px solid #263a52;
   }
   .tile a.main:active { border-color: #ffb300; background: #22364d; }
+  .tile a.main:focus {
+    outline: 4px solid #ffb300; outline-offset: 3px;
+    box-shadow: 0 0 0 6px rgba(0,0,0,.6), 0 0 18px rgba(255,179,0,.55);
+  }
+  .tile a.main:focus::after {
+    content: "Hold OK to remove";
+    position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%);
+    padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,.9);
+    border: 1px solid #ffb300; color: #fff; font-size: 13px; white-space: nowrap;
+    pointer-events: none; z-index: 2;
+  }
+  .undo-bar {
+    display: flex; align-items: center; gap: 14px;
+    max-width: 900px; margin: 0 0 22px; padding: 12px 16px;
+    border-radius: 12px; background: #1b2b3e; border: 1px solid #31445b;
+    font-size: 16px;
+  }
+  .undo-bar a {
+    padding: 8px 16px; border-radius: 8px; background: #ffb300; color: #1a1200;
+    text-decoration: none; font-weight: 700;
+  }
   .badge {
     flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px;
     display: flex; align-items: center; justify-content: center;
@@ -116,6 +146,7 @@ object LocalPages {
   <button type="submit">Open</button>
 </form>
 
+$undoBar
 <div class="section">Bookmarks <small>${bookmarks.size} saved</small></div>
 <div class="grid">
 $tiles

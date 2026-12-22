@@ -43,13 +43,23 @@ class BookmarkStore(context: Context) {
         return true
     }
 
-    fun remove(url: String): Boolean {
+    fun remove(url: String): Boolean = take(url) != null
+
+    /** Removes and returns the bookmark with this URL, if present. */
+    fun take(url: String): Bookmark? {
         val k = key(url)
-        val removed = items.removeAll { key(it.url) == k }
-        if (removed) {
-            persist()
-        }
+        val index = items.indexOfFirst { key(it.url) == k }
+        if (index < 0) return null
+        val removed = items.removeAt(index)
+        persist()
         return removed
+    }
+
+    fun add(bookmark: Bookmark) {
+        val k = key(bookmark.url)
+        if (items.any { key(it.url) == k }) return
+        items.add(0, bookmark)
+        persist()
     }
 
     private fun cleanTitle(title: String?, url: String): String {
