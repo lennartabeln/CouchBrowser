@@ -96,6 +96,19 @@
                 android:src="@drawable/ic_home"
                 android:tint="@color/tool_icon_tint" />
 
+            <ImageButton
+                android:id="@+id/btnNav"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/tool_button_bg"
+                android:contentDescription="@string/cd_nav_direct"
+                android:focusable="true"
+                android:padding="15dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nav_direct"
+                android:tint="@color/tool_icon_tint" />
+
             <EditText
                 android:id="@+id/urlInput"
                 android:layout_width="0dp"
@@ -168,19 +181,6 @@
                 android:padding="15dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_update"
-                android:tint="@color/tool_icon_tint" />
-
-            <ImageButton
-                android:id="@+id/btnNav"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/tool_button_bg"
-                android:contentDescription="@string/cd_nav_direct"
-                android:focusable="true"
-                android:padding="15dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_nav_direct"
                 android:tint="@color/tool_icon_tint" />
 
             <ImageButton
