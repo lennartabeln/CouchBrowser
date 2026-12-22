@@ -151,8 +151,9 @@ class MainActivity : Activity() {
     private var bookmarkDialog: AlertDialog? = null
     private var updateStatusText: TextView? = null
     private var updateDetailsText: TextView? = null
+    private var updateDetailsScroll: android.widget.ScrollView? = null
     private var updateActionButton: TextView? = null
-    private var updateAutoCheckBox: CheckBox? = null
+
     private lateinit var updateBadge: View
     private var updateCheckRunning = false
     private var updateDownloadRunning = false
@@ -1402,7 +1403,7 @@ class MainActivity : Activity() {
             textSize = 18f
             setTextColor(Color.WHITE)
             isChecked = blocker.enabled
-            buttonTintList = ColorStateList.valueOf(ACCENT_COLOR)
+            buttonTintList = ColorStateList.valueOf(Color.parseColor("#C855E6"))
             isFocusable = true
         }
         container.addView(checkBox)
@@ -1493,8 +1494,6 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     private fun maybeAutoCheckForUpdate() {
-        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_UPDATE_AUTO_CHECK, true)) return
         checkForUpdates(manual = false)
     }
 
@@ -1552,6 +1551,7 @@ class MainActivity : Activity() {
             showUpdateDialog()
             updateStatusText?.text = getString(R.string.update_checking)
             updateDetailsText?.visibility = View.GONE
+            updateDetailsScroll?.visibility = View.GONE
             configureUpdateAction(null)
         }
         updateCheckRunning = true
@@ -1604,11 +1604,23 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(Color.parseColor("#C3D0DE"))
             setLineSpacing(dp(3f), 1f)
-            setPadding(0, dp(10f).toInt(), 0, 0)
+            setPadding(0, dp(10f).toInt(), 0, dp(10f).toInt())
+            visibility = View.GONE
+            isFocusable = true
+        }
+        val detailsScroll = android.widget.ScrollView(this).apply {
+            isFocusable = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(260f).toInt()
+            ).apply {
+                topMargin = dp(4f).toInt()
+            }
+            addView(details)
             visibility = View.GONE
         }
-        container.addView(details)
-
         val action = makeDialogButton(getString(R.string.update_check_now))
         action.visibility = View.GONE
         val actionParams = LinearLayout.LayoutParams(
@@ -1616,31 +1628,15 @@ class MainActivity : Activity() {
             dp(52f).toInt()
         ).apply {
             topMargin = dp(16f).toInt()
+            bottomMargin = dp(8f).toInt()
+            marginStart = 0
+            marginEnd = 0
         }
+        action.setPadding(dp(22f).toInt(), 0, dp(22f).toInt(), 0)
+        action.minWidth = dp(220f).toInt()
+        action.gravity = android.view.Gravity.CENTER
         container.addView(action, actionParams)
-
-        val autoCheck = CheckBox(this).apply {
-            text = getString(R.string.update_auto_check)
-            textSize = 16f
-            setTextColor(Color.parseColor("#C3D0DE"))
-            isChecked = getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean(KEY_UPDATE_AUTO_CHECK, true)
-            buttonTintList = ColorStateList.valueOf(ACCENT_COLOR)
-            isFocusable = false
-        }
-        val autoParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = dp(10f).toInt()
-        }
-        container.addView(autoCheck, autoParams)
-        autoCheck.setOnCheckedChangeListener { _, isChecked ->
-            getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_UPDATE_AUTO_CHECK, isChecked)
-                .apply()
-        }
+        container.addView(detailsScroll)
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.update_title)
@@ -1650,14 +1646,14 @@ class MainActivity : Activity() {
         updateDialog = dialog
         updateStatusText = status
         updateDetailsText = details
+        updateDetailsScroll = detailsScroll
         updateActionButton = action
-        updateAutoCheckBox = autoCheck
         dialog.setOnDismissListener {
             updateDialog = null
             updateStatusText = null
             updateDetailsText = null
+            updateDetailsScroll = null
             updateActionButton = null
-            updateAutoCheckBox = null
             syncOverlayVisibility()
         }
         dialog.show()
@@ -1673,7 +1669,7 @@ class MainActivity : Activity() {
         if (label == null) {
             button.visibility = View.GONE
             button.setOnClickListener(null)
-            updateAutoCheckBox?.isFocusable = false
+
             return
         }
         button.visibility = View.VISIBLE
@@ -1681,7 +1677,7 @@ class MainActivity : Activity() {
         button.isEnabled = enabled
         button.alpha = if (enabled) 1f else 0.4f
         button.setOnClickListener { if (button.isEnabled) onClick?.invoke() }
-        updateAutoCheckBox?.isFocusable = true
+
         button.post { if (button.visibility == View.VISIBLE) button.requestFocus() }
     }
 
@@ -1692,13 +1688,17 @@ class MainActivity : Activity() {
             updater.currentVersionName()
         )
         val details = updateDetailsText
+        val detailsScroll = updateDetailsScroll
         val notes = formatReleaseNotes(release.notes)
         if (details != null) {
             if (notes.isBlank()) {
                 details.visibility = View.GONE
+                detailsScroll?.visibility = View.GONE
             } else {
                 details.text = notes
                 details.visibility = View.VISIBLE
+                detailsScroll?.visibility = View.VISIBLE
+                detailsScroll?.scrollTo(0, 0)
             }
         }
         configureUpdateAction(getString(R.string.update_download_install)) {
@@ -2983,7 +2983,7 @@ class MainActivity : Activity() {
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_LAST_PAGE_URL = "last_page_url"
         private const val KEY_LAST_PAGE_SCROLL = "last_page_scroll"
-        private const val KEY_UPDATE_AUTO_CHECK = "update_auto_check"
+
         private const val CURSOR_IDLE_HIDE_MS = 2500L
         private const val BOOKMARK_LONG_PRESS_MS = 450L
         private const val UNDO_TIMEOUT_MS = 7000L
