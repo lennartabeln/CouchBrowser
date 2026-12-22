@@ -163,7 +163,8 @@ object LocalPages {
 
 <form id="f" action="tvhome://search" method="get" onsubmit="return go();">
   <input id="q" name="q" type="text" autocomplete="off" autocapitalize="off" autocorrect="off"
-         spellcheck="false" enterkeyhint="go" placeholder="Enter address or search term">
+         spellcheck="false" enterkeyhint="go" data-tv-first-focus="1"
+         placeholder="Enter address or search term">
   <button type="submit">Open</button>
 </form>
 

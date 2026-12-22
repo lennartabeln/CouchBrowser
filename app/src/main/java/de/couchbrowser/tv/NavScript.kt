@@ -548,6 +548,17 @@ internal object NavScript {
     }
     if (!pool.length) pool = list;
     if (!pool.length) return false;
+    // Pages can mark a preferred initial focus target (e.g. the home address line)
+    // so decorative links above it are not focused first.
+    for (var j = 0; j < pool.length; j++) {
+      var preferred = pool[j].el;
+      try {
+        if (preferred.hasAttribute && preferred.hasAttribute('data-tv-first-focus')) {
+          select(preferred, false);
+          return true;
+        }
+      } catch (e) {}
+    }
     var sorted = readingOrder(pool);
     select(sorted[0].el, false);
     return true;
