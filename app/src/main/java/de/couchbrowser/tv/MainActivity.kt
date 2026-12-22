@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -54,7 +56,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -1801,16 +1802,27 @@ class MainActivity : Activity() {
             }
             return
         }
+        var session: PackageInstaller.Session? = null
         try {
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val installer = packageManager.packageInstaller
+            val size = file.length()
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setSize(size)
             }
+            val sessionId = installer.createSession(params)
+            session = installer.openSession(sessionId)
+            session.openWrite("update.apk", 0L, size).use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+                session.fsync(out)
+            }
+            session.commit(installStatusIntent(sessionId).intentSender)
             updateStatusText?.text = getString(R.string.update_install_started)
-            startActivity(intent)
             pendingInstallFile = null
+            file.delete()
         } catch (e: Exception) {
+            pendingInstallFile = null
             updateStatusText?.text = getString(
                 R.string.update_install_failed,
                 e.message ?: "?"
@@ -1819,7 +1831,25 @@ class MainActivity : Activity() {
             configureUpdateAction(getString(R.string.update_check_now)) {
                 checkForUpdates(manual = true)
             }
+        } finally {
+            try {
+                session?.close()
+            } catch (_: Exception) {
+            }
         }
+    }
+
+    private fun installStatusIntent(sessionId: Int): PendingIntent {
+        val intent = Intent(this, InstallResultReceiver::class.java).apply {
+            action = ACTION_INSTALL_STATUS
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+        }
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // PackageInstaller fills EXTRA_INTENT / EXTRA_STATUS into the PendingIntent.
+            flags = flags or PendingIntent.FLAG_MUTABLE
+        }
+        return PendingIntent.getBroadcast(this, sessionId, intent, flags)
     }
 
     private fun maybeResumePendingInstall() {
@@ -2853,6 +2883,7 @@ class MainActivity : Activity() {
         private const val KEY_UPDATE_LAST_FAIL = "update_last_fail"
         private const val UPDATE_FAIL_RETRY_MS = 10L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
+        private const val ACTION_INSTALL_STATUS = "de.couchbrowser.tv.action.INSTALL_STATUS"
         private val IMAGE_PATH_REGEX =
             Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")
         private val TRANSPARENT_GIF: ByteArray =

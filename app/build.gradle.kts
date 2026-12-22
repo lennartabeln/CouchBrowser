@@ -68,7 +68,7 @@ dependencies {
     // androidx.webkit 1.16.0+ requires minSdk 24; 1.15.0 is the latest for minSdk 23.
     //noinspection GradleDependency
     implementation("androidx.webkit:webkit:1.15.0")
-    // FileProvider for handing downloaded update APKs to the package installer.
+    // Transitive runtime dependency of androidx.webkit; pin the supported version explicitly.
     // androidx.core 1.19.0+ requires compileSdk 37 and 1.20.0+ requires minSdk 24.
     //noinspection GradleDependency
     implementation("androidx.core:core:1.18.0")

@@ -213,9 +213,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 
 - Package `de.couchbrowser.tv`, `compileSdk 36`, `targetSdk 34` (Android 14 / TV 14),
   `minSdk 23`; AGP 9.5.3 with built-in Kotlin (KGP 2.2.10), Gradle 9.7.1,
-  `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23),
-  `androidx.core:core:1.18.0` (newer versions require compileSdk 37 or minSdk 24).
-  Release builds use R8 minification and resource shrinking. Gradle parallel builds,
+  `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23) with
+  `androidx.core:core:1.18.0` pinned explicitly (newer versions require compileSdk 37
+  or minSdk 24). Release builds use R8 minification and resource shrinking. Gradle parallel builds,
   build cache, and configuration cache are enabled in `gradle.properties`.
 - The local pages (home, blocked, error) are loaded via `loadDataWithBaseURL`. Their
   buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` – there is no
@@ -264,8 +264,8 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   installed `versionName`, downloads the
   APK over HTTPS to the app cache, verifies its size and SHA-256 digest against the GitHub
   release asset metadata (`digest` field) and rejects insecure URLs/redirects before
-  sharing it with the package installer via `FileProvider`
-  (`de.couchbrowser.tv.fileprovider`). Android requires the `REQUEST_INSTALL_PACKAGES`
+  installing it through a `PackageInstaller` session (no implicit installer intent and no
+  `FileProvider` URI sharing). Android requires the `REQUEST_INSTALL_PACKAGES`
   permission and, on Android 8+, the user's "install unknown apps" approval. Installation
   can only replace the app if the new APK is signed with the same key as the installed
   one.
