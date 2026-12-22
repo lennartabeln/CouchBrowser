@@ -64,7 +64,6 @@
     <string name="update_up_to_date">You are up to date (version %1$s).</string>
     <string name="update_check_failed">Update check failed: %1$s</string>
     <string name="update_available">Version %1$s is available (installed: %2$s).</string>
-    <string name="update_available_toast">Update available: version %1$s</string>
     <string name="update_available_short">Update %1$s available</string>
     <string name="update_download_install">Download &amp; install</string>
     <string name="update_downloading">Downloading update… %1$d %%</string>

@@ -93,8 +93,8 @@ links. Only open websites for which you have permission to use them.
   state to the parent frame so this also works for cross-origin players.
 - **In-app updater**: checks the project's GitHub releases for a newer version on startup
   (or manually via the update button in the toolbar). A new version is announced subtly by
-  a toast, a red dot on the update button, and a small note next to the logo on the home
-  page; no dialog opens automatically. Opening the update dialog (via the update button or
+  a red dot on the update button and a small pill next to the logo on the home page; no
+  dialog and no toast open automatically. Opening the update dialog (via the update button or
   the home note) downloads the release APK over HTTPS, verifies its SHA-256 digest and
   size, and hands it to Android's package installer (including the "install unknown apps"
   permission flow on Android 8+). Automatic checks can be disabled in the update dialog;
@@ -253,7 +253,8 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   mirror fails or the source changes, the original audio remains audible. DRM content and
   streams without a separate audio SourceBuffer remain unchanged.
 - The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
-  (fallback: `StevenBlack/hosts`) and stores the rules in `filesDir/filter_hosts.txt`. The
+  (fallback: `StevenBlack/hosts`) over HTTPS only (redirects are validated and must stay
+  HTTPS) and stores the validated rules in `filesDir/filter_hosts.txt`. The
   same update runs automatically in the background at app start when protection is enabled
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.

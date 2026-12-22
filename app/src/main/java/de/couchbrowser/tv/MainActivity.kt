@@ -1500,31 +1500,21 @@ class MainActivity : Activity() {
         }
         updateBadge.visibility = View.VISIBLE
         applyUpdateBanner(available)
-        notifyUpdateOnce(available)
     }
 
-    private fun markUpdateAvailable(release: AppUpdater.Release, notify: Boolean) {
+    private fun markUpdateAvailable(release: AppUpdater.Release) {
         getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_UPDATE_AVAILABLE_VERSION, release.versionName)
             .apply()
         updateBadge.visibility = View.VISIBLE
         applyUpdateBanner(release.versionName)
-        if (notify) notifyUpdateOnce(release.versionName)
-    }
-
-    private fun notifyUpdateOnce(version: String) {
-        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_UPDATE_NOTIFIED_VERSION, null) == version) return
-        prefs.edit().putString(KEY_UPDATE_NOTIFIED_VERSION, version).apply()
-        toast(getString(R.string.update_available_toast, version))
     }
 
     private fun clearUpdateAvailable() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         prefs.edit()
             .remove(KEY_UPDATE_AVAILABLE_VERSION)
-            .remove(KEY_UPDATE_NOTIFIED_VERSION)
             .apply()
         updateBadge.visibility = View.GONE
         applyUpdateBanner(null)
@@ -1560,7 +1550,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val release = result.release
                 if (result.ok && release != null) {
-                    markUpdateAvailable(release, notify = !manual)
+                    markUpdateAvailable(release)
                     if (manual && updateDialog?.isShowing == true) {
                         bindUpdateAvailable(release)
                     }
@@ -2660,8 +2650,8 @@ class MainActivity : Activity() {
     ) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         try {
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
-                .ifBlank { "download.bin" }
+            val guessedName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            val fileName = File(guessedName).name.ifBlank { "download.bin" }
             val request = DownloadManager.Request(Uri.parse(url))
             request.setMimeType(mimetype)
             if (!userAgent.isNullOrBlank()) {
@@ -2841,7 +2831,6 @@ class MainActivity : Activity() {
         private const val UNDO_TIMEOUT_MS = 7000L
         private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
-        private const val KEY_UPDATE_NOTIFIED_VERSION = "update_notified_version"
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private val IMAGE_PATH_REGEX =
             Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")

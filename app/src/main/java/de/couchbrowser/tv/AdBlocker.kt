@@ -153,33 +153,53 @@ class AdBlocker(context: Context) {
     }
 
     private fun httpGet(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "CouchBrowser/1.0 (Android TV)")
-            setRequestProperty("Accept", "text/plain,*/*")
-        }
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            val limit = 30 * 1024 * 1024
-            val bytes = connection.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                var total = 0
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    total += read
-                    if (total > limit) throw IOException("List is too large")
-                    out.write(buffer, 0, read)
-                }
-                out.toByteArray()
+        var current = URL(url)
+        var redirects = 0
+        while (true) {
+            if (!current.protocol.equals("https", ignoreCase = true)) {
+                throw IOException("Insecure URL")
             }
-            return String(bytes, Charsets.UTF_8)
-        } finally {
-            connection.disconnect()
+            val connection = (current.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "CouchBrowser/1.0 (Android TV)")
+                setRequestProperty("Accept", "text/plain,*/*")
+            }
+            try {
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    if (location.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
+                        throw IOException("HTTP $code")
+                    }
+                    val next = URL(current, location)
+                    if (!next.protocol.equals("https", ignoreCase = true)) {
+                        throw IOException("Insecure redirect")
+                    }
+                    current = next
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) throw IOException("HTTP $code")
+                val limit = 30 * 1024 * 1024
+                val bytes = connection.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > limit) throw IOException("List is too large")
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
+                return String(bytes, Charsets.UTF_8)
+            } finally {
+                connection.disconnect()
+            }
         }
     }
 
@@ -188,6 +208,8 @@ class AdBlocker(context: Context) {
         const val USER_FILE = "filter_hosts.txt"
         const val KEY_LAST_UPDATE = "adblock_last_update"
         const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
+
+        private const val MAX_REDIRECTS = 5
 
         private val FILTER_URLS = listOf(
             "https://adaway.org/hosts.txt",
