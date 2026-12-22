@@ -93,8 +93,9 @@ which you have permission to use them.
   dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
   below the toolbar shows the button's function.
 - **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults; hold OK
-  on a tile to open a submenu for opening, deleting, and reordering bookmarks. Deleted
-  bookmarks can be restored from the Undo bar)
+  on a tile to open a submenu for opening, deleting, or moving the bookmark. In move
+  mode, use the D-pad to reposition it, OK to save, and Back to cancel. Deleted bookmarks
+  can be restored from the Undo bar)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry

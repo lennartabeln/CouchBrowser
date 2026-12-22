@@ -93,6 +93,26 @@ class BookmarkStore(context: Context) {
         return true
     }
 
+    /** Applies the given URL order, keeping any bookmarks not present in [urls] at the end. */
+    fun reorder(urls: List<String>): Boolean {
+        val byKey = items.associateBy { key(it.url) }
+        val ordered = ArrayList<Bookmark>(items.size)
+        val used = HashSet<String>()
+        for (url in urls) {
+            val k = key(url)
+            val bookmark = byKey[k] ?: continue
+            if (used.add(k)) ordered.add(bookmark)
+        }
+        for (bookmark in items) {
+            if (used.add(key(bookmark.url))) ordered.add(bookmark)
+        }
+        if (ordered.size != items.size) return false
+        items.clear()
+        items.addAll(ordered)
+        persist()
+        return true
+    }
+
     private fun cleanTitle(title: String?, url: String): String {
         val normalized = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         if (normalized.isNotEmpty()) return normalized.take(80)

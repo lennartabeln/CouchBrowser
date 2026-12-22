@@ -56,6 +56,8 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -167,6 +169,8 @@ class MainActivity : Activity() {
     private var okPressTimerFired = false
     private var okPressAwaitingLookup = false
     private var undoBookmark: Bookmark? = null
+    private var reorderActive = false
+    private var reorderUrl: String? = null
     private var pendingScrollRestoreUrl: String? = null
     private var pendingScrollRestoreY = 0
     private var navMode = NavMode.DIRECT
@@ -716,6 +720,8 @@ class MainActivity : Activity() {
             return
         }
 
+        reorderActive = false
+        reorderUrl = null
         hideToolbar()
         localPage = LocalPage.NONE
         currentUrl = url
@@ -768,6 +774,8 @@ class MainActivity : Activity() {
     }
 
     private fun loadHome() {
+        reorderActive = false
+        reorderUrl = null
         hideToolbar()
         localPage = LocalPage.HOME
         currentUrl = HOME_URL
@@ -784,11 +792,102 @@ class MainActivity : Activity() {
         webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
     }
 
+    private fun startBookmarkReorder(url: String) {
+        if (localPage != LocalPage.HOME) return
+        reorderActive = true
+        reorderUrl = url
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__tvHomeStartMove)window.__tvHomeStartMove(" +
+                JSONObject.quote(url) + ");}catch(e){}})();",
+            null
+        )
+        syncOverlayVisibility()
+    }
+
+    private fun handleBookmarkReorderKey(event: KeyEvent): Boolean {
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) moveBookmarkInReorder(-1, 0)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) moveBookmarkInReorder(1, 0)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (event.action == KeyEvent.ACTION_DOWN) moveBookmarkInReorder(0, -1)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN) moveBookmarkInReorder(0, 1)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    confirmBookmarkReorder()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.action == KeyEvent.ACTION_UP) cancelBookmarkReorder()
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    private fun moveBookmarkInReorder(dx: Int, dy: Int) {
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__tvHomeMove)window.__tvHomeMove($dx,$dy);}catch(e){}})();",
+            null
+        )
+    }
+
+    private fun confirmBookmarkReorder() {
+        if (!reorderActive) return
+        webView.evaluateJavascript(
+            "(function(){try{return JSON.stringify(window.__tvHomeGetOrder?window.__tvHomeGetOrder():[]);}" +
+                "catch(e){return '[]';}})()"
+        ) { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val order = ArrayList<String>()
+            try {
+                val value = JSONTokener(raw ?: "[]").nextValue()
+                val array = when (value) {
+                    is JSONArray -> value
+                    is String -> JSONArray(value)
+                    else -> null
+                }
+                if (array != null) {
+                    for (i in 0 until array.length()) {
+                        val url = array.optString(i)
+                        if (url.isNotBlank()) order.add(url)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            reorderActive = false
+            reorderUrl = null
+            if (order.isNotEmpty() && bookmarks.reorder(order)) {
+                toast(getString(R.string.bookmark_order_saved))
+            }
+            loadHome()
+        }
+    }
+
+    private fun cancelBookmarkReorder() {
+        if (!reorderActive) return
+        reorderActive = false
+        reorderUrl = null
+        loadHome()
+    }
+
     private fun showBookmarkMenu(url: String) {
         val bookmark = bookmarks.find(url) ?: return
         if (isAnyDialogShowing()) return
-        val index = bookmarks.indexOf(url)
-        val count = bookmarks.all().size
         val pad = dp(22f).toInt()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -824,15 +923,7 @@ class MainActivity : Activity() {
         }
 
         addAction(getString(R.string.bookmark_menu_open), true) { loadPage(bookmark.url) }
-        addAction(getString(R.string.bookmark_menu_move_left), index > 0) {
-            if (bookmarks.move(url, -1)) loadHome()
-        }
-        addAction(getString(R.string.bookmark_menu_move_right), index < count - 1) {
-            if (bookmarks.move(url, 1)) loadHome()
-        }
-        addAction(getString(R.string.bookmark_menu_move_top), index > 0) {
-            if (bookmarks.moveToFront(url)) loadHome()
-        }
+        addAction(getString(R.string.bookmark_menu_move), true) { startBookmarkReorder(url) }
         addAction(getString(R.string.bookmark_menu_delete), true) { removeBookmarkByUrl(url) }
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1255,7 +1346,8 @@ class MainActivity : Activity() {
         // screen in pointer mode, the pointer hides after a short idle period and
         // reappears on the next key press.
         val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
-        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive && !cursorAutoHidden
+        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive &&
+            !cursorAutoHidden && !reorderActive
         cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
         if (cursorVisible) {
             cursorView.bringToFront()
@@ -1903,6 +1995,11 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (reorderActive && !toolbarVisible && !isAnyDialogShowing() &&
+            handleBookmarkReorderKey(event)
+        ) {
+            return true
+        }
         // Remote control color buttons:
         // Red = toolbar, Green = fullscreen, Yellow = reload (F5), Blue = direct/pointer.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -2530,6 +2627,7 @@ class MainActivity : Activity() {
 
     private fun handleBack() {
         when {
+            reorderActive -> cancelBookmarkReorder()
             fullscreenView != null -> exitFullscreen()
             toolbarVisible && urlEditing -> stopUrlEditing()
             toolbarVisible -> hideToolbar()

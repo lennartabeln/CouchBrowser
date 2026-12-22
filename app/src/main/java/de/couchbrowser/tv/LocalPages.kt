@@ -103,6 +103,20 @@ object LocalPages {
     border: 1px solid #ffb300; color: #fff; font-size: 13px; white-space: nowrap;
     pointer-events: none; z-index: 2;
   }
+  .tile.moving a.main {
+    border-color: #ffb300;
+    background: #22364d;
+    box-shadow: 0 0 0 4px rgba(255,179,0,.35), 0 0 22px rgba(255,179,0,.55);
+  }
+  .tile.moving a.main:focus::after {
+    content: "D-pad: move · OK: save · Back: cancel";
+  }
+  #moveHint {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    padding: 10px 18px; border-radius: 999px; background: #ffb300; color: #1a1200;
+    font-size: 16px; font-weight: 700; z-index: 50; box-shadow: 0 4px 16px rgba(0,0,0,.5);
+    pointer-events: none;
+  }
   .undo-bar {
     display: flex; align-items: center; gap: 14px;
     max-width: 900px; margin: 0 0 22px; padding: 12px 16px;
@@ -169,6 +183,70 @@ $tiles
     window.location.href = 'tvhome://search?q=' + encodeURIComponent(value);
     return false;
   }
+  function tvTiles() {
+    return Array.prototype.slice.call(document.querySelectorAll('.grid .tile'));
+  }
+  window.__tvHomeStartMove = function (url) {
+    var tiles = tvTiles();
+    for (var i = 0; i < tiles.length; i++) {
+      tiles[i].classList.remove('moving');
+      var a = tiles[i].querySelector('a.main');
+      if (a && a.getAttribute('data-bookmark-url') === url) tiles[i].classList.add('moving');
+    }
+    var hint = document.getElementById('moveHint');
+    if (!hint) {
+      hint = document.createElement('div');
+      hint.id = 'moveHint';
+      hint.textContent = 'D-pad: move · OK: save · Back: cancel';
+      document.body.appendChild(hint);
+    }
+  };
+  window.__tvHomeStopMove = function () {
+    var tiles = tvTiles();
+    for (var i = 0; i < tiles.length; i++) tiles[i].classList.remove('moving');
+    var hint = document.getElementById('moveHint');
+    if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+  };
+  window.__tvHomeMove = function (dx, dy) {
+    var tiles = tvTiles();
+    var cur = -1;
+    for (var i = 0; i < tiles.length; i++) {
+      if (tiles[i].classList.contains('moving')) { cur = i; break; }
+    }
+    if (cur < 0) return false;
+    var target = -1;
+    if (dx < 0) target = cur - 1;
+    else if (dx > 0) target = cur + 1;
+    else {
+      var cr = tiles[cur].getBoundingClientRect();
+      var ccx = (cr.left + cr.right) / 2, ccy = (cr.top + cr.bottom) / 2;
+      var bestScore = Infinity;
+      for (var j = 0; j < tiles.length; j++) {
+        if (j === cur) continue;
+        var r = tiles[j].getBoundingClientRect();
+        var cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+        if (dy < 0 && cy >= ccy - 4) continue;
+        if (dy > 0 && cy <= ccy + 4) continue;
+        var score = Math.abs(cy - ccy) * 10 + Math.abs(cx - ccx);
+        if (score < bestScore) { bestScore = score; target = j; }
+      }
+    }
+    if (target < 0 || target >= tiles.length || target === cur) return false;
+    var node = tiles[cur];
+    var grid = node.parentNode;
+    if (target > cur) grid.insertBefore(node, tiles[target].nextSibling);
+    else grid.insertBefore(node, tiles[target]);
+    return true;
+  };
+  window.__tvHomeGetOrder = function () {
+    var tiles = tvTiles();
+    var out = [];
+    for (var i = 0; i < tiles.length; i++) {
+      var a = tiles[i].querySelector('a.main');
+      if (a) out.push(a.getAttribute('data-bookmark-url'));
+    }
+    return out;
+  };
 </script>
 </body>
 </html>"""
