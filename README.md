@@ -258,9 +258,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   same update runs automatically in the background at app start when protection is enabled
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
-- The in-app updater queries GitHub's latest release API on startup (failed checks are
-  retried after 10 minutes; and on demand from the toolbar update button or the home note;
-  automatic checks can be disabled in the dialog), compares the release tag with the
+- The in-app updater queries GitHub's latest release API on startup, on demand from the
+  toolbar update button or the home note, and retries failed checks after 10 minutes
+  (automatic checks can be disabled in the dialog); it compares the release tag with the
   installed `versionName`, downloads the
   APK over HTTPS to the app cache, verifies its size and SHA-256 digest against the GitHub
   release asset metadata (`digest` field) and rejects insecure URLs/redirects before
