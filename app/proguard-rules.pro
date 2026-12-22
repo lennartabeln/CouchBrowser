@@ -1,1 +1,1 @@
-# Keine zusaetzlichen Regeln notwendig.
+# No additional rules required.

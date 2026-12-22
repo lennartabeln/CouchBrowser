@@ -180,7 +180,7 @@ internal object NavScript {
     return arr;
   }
 
-  function isCandidateVisible(el) {
+  function isElementAlive(el) {
     if (!isConn(el)) return false;
     if (el.disabled) return false;
     // Do not target overlays or ad/bait elements hidden by protection.
@@ -192,12 +192,6 @@ internal object NavScript {
     } catch (e) {}
     var r = rectOf(el);
     if (!r || r.width < 4 || r.height < 4) return false;
-    var vw = window.innerWidth || 0;
-    var vh = window.innerHeight || 0;
-    if (vw <= 0 || vh <= 0) return false;
-    var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
-    var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
-    if (overlapW < 4 || overlapH < 4) return false;
     var cs;
     try { cs = getComputedStyle(el); } catch (e) { return true; }
     if (!cs) return true;
@@ -205,6 +199,42 @@ internal object NavScript {
     var op = parseFloat(cs.opacity);
     if (!isNaN(op) && op < 0.05) return false;
     if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+    return true;
+  }
+
+  function isClippedByAncestor(el, r) {
+    var p = el ? el.parentElement : null;
+    var depth = 0;
+    while (p && p !== document.body && p !== document.documentElement && depth < 80) {
+      depth++;
+      try {
+        var cs = getComputedStyle(p);
+        if (cs && /(hidden|clip|auto|scroll|overlay)/.test(
+            (cs.overflowY || '') + ' ' + (cs.overflowX || ''))) {
+          var pr = rectOf(p);
+          if (pr) {
+            var w = Math.min(r.right, pr.right) - Math.max(r.left, pr.left);
+            var h = Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top);
+            if (w < 4 || h < 4) return true;
+          }
+        }
+      } catch (e) {}
+      p = p.parentElement;
+    }
+    return false;
+  }
+
+  function isCandidateVisible(el) {
+    if (!isElementAlive(el)) return false;
+    var r = rectOf(el);
+    if (!r) return false;
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    if (vw <= 0 || vh <= 0) return false;
+    var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
+    var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+    if (overlapW < 4 || overlapH < 4) return false;
+    if (isClippedByAncestor(el, r)) return false;
     return true;
   }
 
@@ -235,6 +265,28 @@ internal object NavScript {
   function ensureVisible(el) {
     var r = rectOf(el);
     if (!r) return;
+    // Scroll only the nearest scrollable ancestor(s) that actually clip the
+    // element instead of scrollIntoView() moving the whole page behind a menu.
+    var p = el.parentElement;
+    var depth = 0;
+    while (p && p !== document.body && p !== document.documentElement && depth < 60) {
+      depth++;
+      try {
+        var cs = getComputedStyle(p);
+        if (cs && /(auto|scroll|overlay)/.test(cs.overflowY)) {
+          var pr = p.getBoundingClientRect();
+          if (r.top < pr.top + 6 || r.bottom > pr.bottom - 6) {
+            var target = p.scrollTop + ((r.top + r.bottom) / 2 - (pr.top + pr.bottom) / 2);
+            var max = Math.max(0, p.scrollHeight - p.clientHeight);
+            target = Math.max(0, Math.min(max, target));
+            try { p.scrollTo({ top: target, behavior: 'instant' }); }
+            catch (e1) { try { p.scrollTop = target; } catch (e2) {} }
+            r = rectOf(el) || r;
+          }
+        }
+      } catch (e) {}
+      p = p.parentElement;
+    }
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
     var topLimit = 54;
@@ -242,11 +294,27 @@ internal object NavScript {
     var leftLimit = 8;
     var rightLimit = vw - 8;
     if (r.top < topLimit || r.bottom > bottomLimit || r.left < leftLimit || r.right > rightLimit) {
-      try {
-        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      } catch (e) {
-        try { el.scrollIntoView(false); } catch (e2) {}
+      // Fixed overlays (menus, dialogs) do not move with the page scroll.
+      var fixed = false;
+      var a = el;
+      var d = 0;
+      while (a && a !== document.body && a !== document.documentElement && d < 40) {
+        d++;
+        try {
+          var acs = getComputedStyle(a);
+          if (acs && acs.position === 'fixed') { fixed = true; break; }
+        } catch (e) {}
+        a = a.parentElement;
       }
+      if (fixed) return;
+      var sy = window.scrollY || window.pageYOffset || 0;
+      var sx = window.scrollX || window.pageXOffset || 0;
+      if (r.top < topLimit) sy += r.top - topLimit;
+      else if (r.bottom > bottomLimit) sy += r.bottom - bottomLimit;
+      if (r.left < leftLimit) sx += r.left - leftLimit;
+      else if (r.right > rightLimit) sx += r.right - rightLimit;
+      try { window.scrollTo({ top: sy, left: sx, behavior: 'instant' }); }
+      catch (e3) { try { window.scrollTo(sx, sy); } catch (e4) {} }
     }
   }
 
@@ -485,14 +553,21 @@ internal object NavScript {
     return true;
   }
 
-  function selectNearestCenter() {
+  function selectNearestCenter(container) {
     var list = candidates();
     if (!list.length) return false;
     var pool = [];
     for (var i = 0; i < list.length; i++) {
-      if (list[i].el !== menuHost) pool.push(list[i]);
+      if (list[i].el === menuHost) continue;
+      if (container) {
+        try { if (!container.contains(list[i].el)) continue; } catch (e) { continue; }
+      }
+      pool.push(list[i]);
     }
-    if (!pool.length) pool = list;
+    if (!pool.length) {
+      if (container) return false;
+      pool = list;
+    }
     var vw = window.innerWidth || 1;
     var vh = window.innerHeight || 1;
     var best = null;
@@ -575,7 +650,7 @@ internal object NavScript {
     updateFrameBox();
     if (MODE !== 'direct') { watchMisses = 0; return; }
     if (!current) { watchMisses = 0; return; }
-    if (isCandidateVisible(current)) { watchMisses = 0; return; }
+    if (isElementAlive(current)) { watchMisses = 0; return; }
     watchMisses++;
     // Wait a few cycles so brief animations/layout changes do not cause a focus jump.
     if (watchMisses < 3) return;
@@ -645,6 +720,110 @@ internal object NavScript {
     return null;
   }
 
+  function isScrollableY(el) {
+    if (!el) return false;
+    try {
+      var cs = getComputedStyle(el);
+      if (!cs || !/(auto|scroll|overlay)/.test(cs.overflowY)) return false;
+      return el.scrollHeight > el.clientHeight + 2;
+    } catch (e) { return false; }
+  }
+
+  function isScrollableX(el) {
+    if (!el) return false;
+    try {
+      var cs = getComputedStyle(el);
+      if (!cs || !/(auto|scroll|overlay)/.test(cs.overflowX)) return false;
+      return el.scrollWidth > el.clientWidth + 2;
+    } catch (e) { return false; }
+  }
+
+  function isOverlayLike(el) {
+    if (!el) return false;
+    try {
+      var cs = getComputedStyle(el);
+      if (!cs) return false;
+      if (cs.position === 'fixed') return true;
+      if (cs.position === 'absolute') {
+        var r = rectOf(el);
+        var vw = window.innerWidth || 1;
+        var vh = window.innerHeight || 1;
+        if (r && r.width > 0 && r.height > 0 &&
+            (r.width * r.height) < vw * vh * 0.9) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  /**
+   * Finds the menu/list/dialog/scrollable context around the focused element.
+   * Navigation prefers items inside this context so an open menu or long list
+   * scrolls itself instead of jumping to unrelated elements of the page behind.
+   */
+  function focusScope(el, list) {
+    if (!el) return null;
+    var node = el.parentElement;
+    var depth = 0;
+    while (node && node !== document.body && node !== document.documentElement && depth < 80) {
+      depth++;
+      var strict = false;
+      var listLike = false;
+      try {
+        var role = (node.getAttribute('role') || '').toLowerCase();
+        var tag = node.tagName;
+        if (role === 'menu' || role === 'listbox' || role === 'dialog' ||
+            role === 'alertdialog' || role === 'tree' || role === 'tablist') {
+          strict = true;
+        }
+        if (node.getAttribute('aria-modal') === 'true' || tag === 'DIALOG') strict = true;
+        if (tag === 'UL' || tag === 'OL' || tag === 'NAV') listLike = true;
+      } catch (e) {}
+      var scrollable = isScrollableY(node) || isScrollableX(node);
+      if (strict || scrollable || listLike) {
+        var count = 0;
+        for (var i = 0; i < list.length; i++) {
+          try { if (node.contains(list[i].el)) count++; } catch (e2) {}
+        }
+        if (count >= 2) {
+          var overlay = isOverlayLike(node);
+          return {
+            el: node,
+            strict: strict || (overlay && (scrollable || listLike))
+          };
+        }
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function candidatesIn(scope, list) {
+    var out = [];
+    if (!scope) return out;
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i].el;
+      if (el === current) continue;
+      try { if (scope.contains(el)) out.push(list[i]); } catch (e) {}
+    }
+    return out;
+  }
+
+  function canScroll(el, dir) {
+    if (!el) return false;
+    var max = el.scrollHeight - el.clientHeight;
+    if (max <= 1) return false;
+    return dir > 0 ? el.scrollTop < max - 1 : el.scrollTop > 1;
+  }
+
+  function scrollElementBy(el, dir, amount) {
+    if (!el) return false;
+    var before = el.scrollTop;
+    var delta = dir * amount;
+    try { el.scrollBy({ top: delta, behavior: 'instant' }); }
+    catch (e) { try { el.scrollTop = before + delta; } catch (e2) {} }
+    return Math.abs(el.scrollTop - before) > 1;
+  }
+
   function doWindowScroll(delta) {
     var se = document.scrollingElement || document.documentElement;
     var before = window.scrollY || window.pageYOffset || (se ? se.scrollTop : 0) || 0;
@@ -663,18 +842,86 @@ internal object NavScript {
     var h = window.innerHeight || 600;
     var delta = dir * Math.round(h * 0.62);
     var scrolled = false;
-    var anc = scrollableAncestor(current);
+    var list = candidates();
+    var scope = current ? focusScope(current, list) : null;
+    var anc = current ? scrollableAncestor(current) : null;
+    if (!anc && scope && isScrollableY(scope.el)) anc = scope.el;
+    if (scope && scope.strict && anc && !scope.el.contains(anc)) anc = null;
     if (anc) {
       var before = anc.scrollTop;
       try { anc.scrollBy({ top: delta, behavior: 'instant' }); }
       catch (e) { try { anc.scrollTop = before + delta; } catch (e2) {} }
       scrolled = Math.abs(anc.scrollTop - before) > 2;
     }
-    if (!scrolled) scrolled = doWindowScroll(delta);
+    if (!scrolled && (!scope || !scope.strict)) scrolled = doWindowScroll(delta);
     if (!scrolled) return false;
+    if (scope) {
+      if (selectNearestCenter(scope.el)) return true;
+      return true;
+    }
     if (selectNearestCenter()) return true;
     clearFocus();
     return true;
+  }
+
+  /**
+   * Pointer mode scroll: scroll the scrollable element under the pointer (menu,
+   * popup, list, ...) first; only fall back to the whole page when there is none.
+   */
+  function scrollTargetAt(x, y, dir) {
+    var els = [];
+    try {
+      if (document.elementsFromPoint) els = document.elementsFromPoint(x, y) || [];
+      else {
+        var e = document.elementFromPoint(x, y);
+        if (e) els = [e];
+      }
+    } catch (e) { els = []; }
+    for (var i = 0; i < els.length; i++) {
+      var node = els[i];
+      while (node && node !== document.body && node !== document.documentElement) {
+        if (node.nodeType === 1) {
+          try {
+            var cs = getComputedStyle(node);
+            if (cs && /(auto|scroll|overlay)/.test(cs.overflowY) &&
+                node.scrollHeight > node.clientHeight + 2) {
+              var max = node.scrollHeight - node.clientHeight;
+              var can = dir > 0 ? node.scrollTop < max - 1 : node.scrollTop > 1;
+              if (can) return node;
+            }
+          } catch (e2) {}
+        }
+        node = node.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function scrollAtPoint(fx, fy, dir) {
+    dir = dir > 0 ? 1 : -1;
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    if (vw <= 0 || vh <= 0) return false;
+    var x = Math.max(0, Math.min(vw, fx * vw));
+    var y = Math.max(0, Math.min(vh, fy * vh));
+    var delta = dir * 120;
+    var target = scrollTargetAt(x, y, dir);
+    if (target) {
+      var before = target.scrollTop;
+      try { target.scrollBy({ top: delta, behavior: 'instant' }); }
+      catch (e) { try { target.scrollTop = before + delta; } catch (e2) {} }
+      if (Math.abs(target.scrollTop - before) > 1) return true;
+      // Custom scroll containers may only react to wheel events.
+      try {
+        var elAt = document.elementFromPoint(x, y) || target;
+        var ev = new WheelEvent('wheel', {
+          deltaY: delta, deltaMode: 0, bubbles: true, cancelable: true, view: window
+        });
+        elAt.dispatchEvent(ev);
+        return true;
+      } catch (e3) {}
+    }
+    return doWindowScroll(delta);
   }
 
   // ---------------------------------------------------------------------------------------
@@ -713,6 +960,35 @@ internal object NavScript {
         if (dir === 'down' || dir === 'up') scrollPage(dir === 'down' ? 1 : -1, false);
       }
       return true;
+    }
+    var scope = focusScope(current, list);
+    if (scope) {
+      var scoped = candidatesIn(scope.el, list);
+      var bestScoped = pickInDirection(curRect, scoped, dir);
+      if (bestScoped) { select(bestScoped.el); return true; }
+      if (dir === 'down' || dir === 'up') {
+        var dirInt = dir === 'down' ? 1 : -1;
+        var scrollTarget = null;
+        if (isScrollableY(scope.el)) {
+          scrollTarget = scope.el;
+        } else {
+          var anc = scrollableAncestor(current);
+          if (anc && (!scope.strict || scope.el.contains(anc))) scrollTarget = anc;
+        }
+        if (scrollTarget && canScroll(scrollTarget, dirInt)) {
+          var step = Math.max(48, Math.min(180,
+            Math.round((scrollTarget.clientHeight || 320) * 0.35)));
+          if (scrollElementBy(scrollTarget, dirInt, step)) {
+            var updated = candidates();
+            var curR2 = rectOf(current) || curRect;
+            var scoped2 = candidatesIn(scope.el, updated);
+            var next2 = pickInDirection(curR2, scoped2, dir);
+            if (next2) { select(next2.el); return true; }
+            return true;
+          }
+        }
+      }
+      if (scope.strict) return true;
     }
     var others = [];
     for (var j = 0; j < list.length; j++) {
@@ -818,6 +1094,7 @@ internal object NavScript {
     move: move,
     activate: activate,
     scrollPage: function (dir) { return scrollPage(dir > 0 ? 1 : -1, false); },
+    scrollAtPoint: scrollAtPoint,
     setMode: setMode,
     toggleFullscreen: toggleFullscreen,
     exitFullscreen: exitFullscreen,

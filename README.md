@@ -116,7 +116,7 @@ There is no floating menu icon on web pages anymore.
 
 ## Building
 
-Requirements: JDK 17, Android SDK with platform 35 and build tools (Android Studio or
+Requirements: JDK 17, Android SDK with platform 36 and build tools (Android Studio or
 Command Line Tools). On this machine it was built with Homebrew JDK 17:
 
 ```bash
@@ -192,8 +192,12 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 
 ## Technical notes
 
-- Package `de.couchbrowser.tv`, `compileSdk 35`, `targetSdk 34` (Android 14 / TV 14),
-  `minSdk 23`; AGP 8.7.3, Kotlin 2.0.21, Gradle 8.9, `androidx.webkit:webkit:1.12.1`
+- Package `de.couchbrowser.tv`, `compileSdk 36`, `targetSdk 34` (Android 14 / TV 14),
+  `minSdk 23`; AGP 9.5.3 with built-in Kotlin (KGP 2.2.10), Gradle 9.6.0,
+  `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23),
+  `androidx.core:core:1.18.0` (newer versions require compileSdk 37 or minSdk 24).
+  Release builds use R8 minification and resource shrinking. Gradle parallel builds,
+  build cache, and configuration cache are enabled in `gradle.properties`.
 - The local pages (home, blocked, error) are loaded via `loadDataWithBaseURL`. Their
   buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` – there is no
   `addJavascriptInterface` bridge.

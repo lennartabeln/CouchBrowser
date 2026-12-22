@@ -2010,9 +2010,16 @@ class MainActivity : Activity() {
         if (now - lastScrollAt < 140L) return
         lastScrollAt = now
         val delta = direction * 120
+        val width = root.width.toFloat()
+        val height = root.height.toFloat()
+        val fx = if (width > 0f) (cursorX / width).coerceIn(0f, 1f) else 0.5f
+        val fy = if (height > 0f) (cursorY / height).coerceIn(0f, 1f) else 0.5f
         webView.evaluateJavascript(
-            "(function(){try{var y=window.scrollY||0;window.scrollBy(0,$delta);" +
-                "if((window.scrollY||0)===y&&document.body){document.body.scrollTop+=$delta;}}catch(e){}})();",
+            "(function(){try{if(window.__tvNav&&window.__tvNav.scrollAtPoint){" +
+                "return window.__tvNav.scrollAtPoint($fx,$fy,$direction);}" +
+                "var y=window.scrollY||0;window.scrollBy(0,$delta);" +
+                "if((window.scrollY||0)===y&&document.body){document.body.scrollTop+=$delta;}" +
+                "}catch(e){}})();",
             null
         )
     }

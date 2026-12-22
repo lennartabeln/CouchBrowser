@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 val releaseVersionName: String? = providers.gradleProperty("versionName").orNull
@@ -8,7 +7,9 @@ val releaseVersionCode: Int? = providers.gradleProperty("versionCode").orNull?.t
 
 android {
     namespace = "de.couchbrowser.tv"
-    compileSdk = 35
+    // compileSdk 36 is intentional for Android TV 14 / Google TV 14.
+    //noinspection GradleDependency
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "de.couchbrowser.tv"
@@ -34,10 +35,15 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = false
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -50,21 +56,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     lint {
         // Project policy: targetSdk 34 intentionally targets Android TV 14 / Google TV 14.
         disable += "OldTargetApi"
+        // Gradle wrapper is intentionally pinned to 9.6.0 (the default for AGP 9.5.3).
+        disable += "AndroidGradlePluginVersion"
     }
 }
 
 dependencies {
-    // androidx.webkit 1.18.0 requires minSdk 24; the app continues to support minSdk 23.
+    // androidx.webkit 1.16.0+ requires minSdk 24; 1.15.0 is the latest for minSdk 23.
     //noinspection GradleDependency
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.webkit:webkit:1.15.0")
     // FileProvider for handing downloaded update APKs to the package installer.
+    // androidx.core 1.19.0+ requires compileSdk 37 and 1.20.0+ requires minSdk 24.
     //noinspection GradleDependency
-    implementation("androidx.core:core:1.7.0")
+    implementation("androidx.core:core:1.18.0")
 }
