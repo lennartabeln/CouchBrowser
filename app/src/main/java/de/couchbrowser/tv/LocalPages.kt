@@ -127,6 +127,13 @@ object LocalPages {
     padding: 8px 16px; border-radius: 8px; background: #ffb300; color: #1a1200;
     text-decoration: none; font-weight: 700;
   }
+  .update-note {
+    display: none; margin-left: 18px; padding: 4px 10px;
+    border-radius: 999px; background: #2a2410; border: 1px solid #5a4a1a;
+    color: #ffcf5c; font-size: 14px; font-weight: 500; letter-spacing: 0;
+    text-decoration: none; vertical-align: middle;
+  }
+  .update-note:focus { outline: 3px solid #ffb300; outline-offset: 2px; }
   .badge {
     flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px;
     display: flex; align-items: center; justify-content: center;
@@ -150,7 +157,7 @@ object LocalPages {
 </head>
 <body>
 <header>
-  <h1>Couch <span>Browser</span></h1>
+  <h1>Couch <span>Browser</span><a class="update-note" id="updateNote" href="tvhome://update"></a></h1>
   <p class="sub">Web browser for Android TV &amp; Google TV</p>
 </header>
 
@@ -206,6 +213,17 @@ $tiles
     for (var i = 0; i < tiles.length; i++) tiles[i].classList.remove('moving');
     var hint = document.getElementById('moveHint');
     if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+  };
+  window.__tvHomeSetUpdate = function (label) {
+    var note = document.getElementById('updateNote');
+    if (!note) return;
+    if (label) {
+      note.textContent = label;
+      note.style.display = 'inline-block';
+    } else {
+      note.textContent = '';
+      note.style.display = 'none';
+    }
   };
   window.__tvHomeMove = function (dx, dy) {
     var tiles = tvTiles();

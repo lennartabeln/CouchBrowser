@@ -25,6 +25,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -151,6 +152,7 @@ class MainActivity : Activity() {
     private var updateDetailsText: TextView? = null
     private var updateActionButton: TextView? = null
     private var updateAutoCheckBox: CheckBox? = null
+    private lateinit var updateBadge: View
     private var updateCheckRunning = false
     private var updateDownloadRunning = false
     private var pendingInstallFile: File? = null
@@ -218,6 +220,7 @@ class MainActivity : Activity() {
         btnShield = findViewById(R.id.btnShield)
         btnSync = findViewById(R.id.btnSync)
         btnUpdate = findViewById(R.id.btnUpdate)
+        updateBadge = findViewById(R.id.updateBadge)
         btnNav = findViewById(R.id.btnNav)
         btnClose = findViewById(R.id.btnClose)
         cursorView = findViewById(R.id.cursor)
@@ -254,6 +257,7 @@ class MainActivity : Activity() {
             loadHome()
         }
         maybeAutoUpdateFilters()
+        showPersistedUpdateState()
         maybeAutoCheckForUpdate()
     }
 
@@ -400,6 +404,9 @@ class MainActivity : Activity() {
             if (localPage == LocalPage.HOME) {
                 // The home page is always the anchor of the history.
                 webView.clearHistory()
+                val available = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getString(KEY_UPDATE_AVAILABLE_VERSION, null)
+                if (!available.isNullOrBlank()) applyUpdateBanner(available)
             }
             syncNavModeToPage(
                 autoFocus = navMode == NavMode.DIRECT && !toolbarVisible
@@ -671,6 +678,7 @@ class MainActivity : Activity() {
             "back" -> if (webView.canGoBack()) webView.goBack() else loadHome()
             "retry" -> uri.getQueryParameter("url")?.let { loadPage(it) }
             "menu" -> showToolbar()
+            "update" -> checkForUpdates(manual = true)
         }
     }
 
@@ -1475,9 +1483,61 @@ class MainActivity : Activity() {
     private fun maybeAutoCheckForUpdate() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_UPDATE_AUTO_CHECK, true)) return
-        val last = prefs.getLong(KEY_UPDATE_LAST_CHECK, 0L)
-        if (last > 0L && System.currentTimeMillis() - last < UPDATE_CHECK_INTERVAL_MS) return
         checkForUpdates(manual = false)
+    }
+
+    private fun showPersistedUpdateState() {
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val available = prefs.getString(KEY_UPDATE_AVAILABLE_VERSION, null)
+        if (available.isNullOrBlank() ||
+            AppUpdater.compareVersions(available, updater.currentVersionName()) <= 0
+        ) {
+            if (!available.isNullOrBlank()) {
+                prefs.edit().remove(KEY_UPDATE_AVAILABLE_VERSION).apply()
+            }
+            updateBadge.visibility = View.GONE
+            return
+        }
+        updateBadge.visibility = View.VISIBLE
+        applyUpdateBanner(available)
+        notifyUpdateOnce(available)
+    }
+
+    private fun markUpdateAvailable(release: AppUpdater.Release, notify: Boolean) {
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_UPDATE_AVAILABLE_VERSION, release.versionName)
+            .apply()
+        updateBadge.visibility = View.VISIBLE
+        applyUpdateBanner(release.versionName)
+        if (notify) notifyUpdateOnce(release.versionName)
+    }
+
+    private fun notifyUpdateOnce(version: String) {
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_UPDATE_NOTIFIED_VERSION, null) == version) return
+        prefs.edit().putString(KEY_UPDATE_NOTIFIED_VERSION, version).apply()
+        toast(getString(R.string.update_available_toast, version))
+    }
+
+    private fun clearUpdateAvailable() {
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_UPDATE_AVAILABLE_VERSION)
+            .remove(KEY_UPDATE_NOTIFIED_VERSION)
+            .apply()
+        updateBadge.visibility = View.GONE
+        applyUpdateBanner(null)
+    }
+
+    private fun applyUpdateBanner(version: String?) {
+        if (localPage != LocalPage.HOME) return
+        val label = if (version == null) "" else getString(R.string.update_available_short, version)
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__tvHomeSetUpdate)window.__tvHomeSetUpdate(" +
+                JSONObject.quote(label) + ");}catch(e){}})();",
+            null
+        )
     }
 
     private fun checkForUpdates(manual: Boolean) {
@@ -1498,21 +1558,14 @@ class MainActivity : Activity() {
             runOnUiThread {
                 updateCheckRunning = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (result.ok) {
-                    getSharedPreferences("settings", Context.MODE_PRIVATE)
-                        .edit()
-                        .putLong(KEY_UPDATE_LAST_CHECK, System.currentTimeMillis())
-                        .apply()
-                }
                 val release = result.release
                 if (result.ok && release != null) {
-                    if (manual) {
-                        if (updateDialog?.isShowing == true) bindUpdateAvailable(release)
-                    } else if (!isAnyDialogShowing()) {
-                        showUpdateDialog()
+                    markUpdateAvailable(release, notify = !manual)
+                    if (manual && updateDialog?.isShowing == true) {
                         bindUpdateAvailable(release)
                     }
                 } else if (result.ok) {
+                    clearUpdateAvailable()
                     if (manual && updateDialog?.isShowing == true) bindUpdateUpToDate()
                 } else {
                     if (manual && updateDialog?.isShowing == true) {
@@ -1904,10 +1957,21 @@ class MainActivity : Activity() {
             index += direction
             if (index < 0 || index >= row.childCount) return false
             val candidate = row.getChildAt(index)
-            if (candidate.visibility == View.VISIBLE && candidate.isEnabled && candidate.isFocusable) {
-                return candidate.requestFocus()
+            if (candidate.visibility != View.VISIBLE || !candidate.isEnabled) continue
+            val target = findFocusableView(candidate) ?: continue
+            if (target.requestFocus()) return true
+        }
+    }
+
+    private fun findFocusableView(view: View): View? {
+        if (view.visibility != View.VISIBLE) return null
+        if (view.isFocusable && view.isEnabled) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findFocusableView(view.getChildAt(i))?.let { return it }
             }
         }
+        return null
     }
 
     private fun setupToolbarTooltips() {
@@ -2776,8 +2840,8 @@ class MainActivity : Activity() {
         private const val BOOKMARK_LONG_PRESS_MS = 450L
         private const val UNDO_TIMEOUT_MS = 7000L
         private const val SCROLL_MARKER = "__tvScroll:"
-        private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
-        private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
+        private const val KEY_UPDATE_NOTIFIED_VERSION = "update_notified_version"
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private val IMAGE_PATH_REGEX =
             Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")

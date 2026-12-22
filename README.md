@@ -91,12 +91,14 @@ links. Only open websites for which you have permission to use them.
   blurred and floating player widgets such as "Copy Embed" are hidden after about 2.5
   seconds and reappear on user interaction. Small embedded frames report their media
   state to the parent frame so this also works for cross-origin players.
-- **In-app updater**: checks the project's GitHub releases for a newer version (silently
-  at most once every 24 hours, or manually via the update button in the toolbar). If an
-  update is available, the release APK is downloaded over HTTPS, verified against its
-  SHA-256 digest and size, and handed to Android's package installer (including the
-  "install unknown apps" permission flow on Android 8+). Automatic checks can be
-  disabled in the update dialog; release notes are shown formatted in the dialog.
+- **In-app updater**: checks the project's GitHub releases for a newer version on startup
+  (or manually via the update button in the toolbar). A new version is announced subtly by
+  a toast, a red dot on the update button, and a small note next to the logo on the home
+  page; no dialog opens automatically. Opening the update dialog (via the update button or
+  the home note) downloads the release APK over HTTPS, verifies its SHA-256 digest and
+  size, and hands it to Android's package installer (including the "install unknown apps"
+  permission flow on Android 8+). Automatic checks can be disabled in the update dialog;
+  release notes are shown formatted in the dialog.
 - **Toolbar**: left group = Back, Forward, Reload, Home, direct/pointer mode switch;
   address/search field; right group = bookmark, protection dialog, A/V sync, app update,
   Close. When focused, a tooltip below the toolbar shows the button's function.
@@ -255,9 +257,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   same update runs automatically in the background at app start when protection is enabled
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
-- The in-app updater queries GitHub's latest release API at most once per 24 hours on
-  startup (and on demand from the toolbar update button; automatic checks can be disabled
-  in the dialog), compares the release tag with the installed `versionName`, downloads the
+- The in-app updater queries GitHub's latest release API on startup (and on demand from
+  the toolbar update button or the home note; automatic checks can be disabled in the
+  dialog), compares the release tag with the installed `versionName`, downloads the
   APK over HTTPS to the app cache, verifies its size and SHA-256 digest against the GitHub
   release asset metadata (`digest` field) and rejects insecure URLs/redirects before
   sharing it with the package installer via `FileProvider`
