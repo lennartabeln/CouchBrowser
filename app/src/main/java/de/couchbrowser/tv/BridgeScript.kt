@@ -28,7 +28,8 @@ internal object BridgeScript {
 
   try {
     var st = document.createElement('style');
-    st.textContent = '.__couchFocus{outline:3px solid #4d90fe !important;outline-offset:2px !important;}';
+    st.textContent = '.__couchFocus{outline:3px solid #4d90fe !important;outline-offset:2px !important;}' +
+      '.__couchIdleHidden{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;}';
     (document.head || document.documentElement).appendChild(st);
   } catch (e) {}
 
@@ -603,7 +604,16 @@ internal object BridgeScript {
   // blur the focused control and clear the focus ring so controls can disappear.
   var lastActivityAt = Date.now();
   var IDLE_BLUR_MS = 2500;
-  function noteActivity() { lastActivityAt = Date.now(); }
+  var idleHidden = [];
+  function noteActivity() {
+    lastActivityAt = Date.now();
+    if (idleHidden.length) {
+      for (var i = 0; i < idleHidden.length; i++) {
+        try { idleHidden[i].classList.remove('__couchIdleHidden'); } catch (e) {}
+      }
+      idleHidden = [];
+    }
+  }
   try {
     window.addEventListener('pointerdown', noteActivity, true);
     window.addEventListener('mousemove', noteActivity, true);
@@ -674,16 +684,81 @@ internal object BridgeScript {
     return false;
   }
 
+  function hasLargeEmbeddedFrame() {
+    try {
+      var vw = window.innerWidth || 1;
+      var vh = window.innerHeight || 1;
+      var frames = document.querySelectorAll('iframe,frame');
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        if (!f) continue;
+        try {
+          var cs = getComputedStyle(f);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+        } catch (e) {}
+        var r = f.getBoundingClientRect();
+        if (!r || r.width <= 0 || r.height <= 0) continue;
+        var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+        var h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        if ((w * h) >= (vw * vh * 0.3)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // Hide small floating player widgets (e.g. "Copy Embed") that stay visible
+  // while a video plays, until the next user interaction in the page.
+  function hideIdleOverlays() {
+    try {
+      if (!document.body) return;
+      var vw = window.innerWidth || 1;
+      var vh = window.innerHeight || 1;
+      var all = document.body.querySelectorAll('a,button,[role="button"],div,span');
+      var limit = Math.min(all.length, 4000);
+      var pattern = /copy\s*embed|copy\s*code|embed\s*(code|video|player)|copy\s*link/i;
+      for (var i = 0; i < limit; i++) {
+        var el = all[i];
+        if (!el || !el.classList || el.classList.contains('__couchIdleHidden')) continue;
+        var txt = '';
+        try { txt = (el.textContent || '').replace(/\s+/g, ' ').trim(); } catch (e) { continue; }
+        if (!txt || txt.length > 40 || !pattern.test(txt)) continue;
+        var r;
+        try { r = el.getBoundingClientRect(); } catch (e) { continue; }
+        if (r.width < 8 || r.height < 8) continue;
+        if ((r.width * r.height) > vw * vh * 0.12) continue;
+        if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+        var floating = false;
+        var p = el;
+        for (var d = 0; d < 5 && p && p !== document.body; d++) {
+          try {
+            var cs = getComputedStyle(p);
+            if (cs && (cs.position === 'fixed' || cs.position === 'absolute' || cs.position === 'sticky')) {
+              floating = true;
+              break;
+            }
+          } catch (e2) {}
+          p = p.parentElement;
+        }
+        if (!floating) continue;
+        try {
+          el.classList.add('__couchIdleHidden');
+          idleHidden.push(el);
+        } catch (e3) {}
+      }
+    } catch (e) {}
+  }
+
   function idleTick() {
     try {
       var now = Date.now();
       if (now - lastActivityAt < IDLE_BLUR_MS) return;
       var a = document.activeElement;
       var hasFocus = !!(a && a !== document.body && a !== document.documentElement);
-      if (hasFocus) {
+      // Never blur elements navigated by NavScript (main-page focus / iframe ring),
+      // but still allow idle overlay hiding while a large player is active.
+      var navRingFocus = !!(hasFocus && a.classList && a.classList.contains('__tv_focus_ring'));
+      if (hasFocus && !navRingFocus) {
         if (isTextEditable(a) || inMenuContext(a)) return;
-        // Never blur elements navigated by NavScript (main-page focus / iframe ring).
-        if (a.classList && a.classList.contains('__tv_focus_ring')) return;
         if (hasPlayingVideo() && isManaged(a)) {
           try { a.blur(); } catch (e) {}
           unmarkManaged(a);
@@ -694,13 +769,15 @@ internal object BridgeScript {
         }
       }
       if (!hasFocus && ringEl) clearRing();
-      if (hasFocus) return;
-      if (!hasLargePlayingVideo()) return;
+      if (hasFocus && !navRingFocus) return;
+      var playing = hasLargePlayingVideo();
+      if (!playing && !hasLargeEmbeddedFrame()) return;
       // Repeat periodically while idle so controls that are re-shown by the
       // player without user input (e.g. stream events) are hidden again too.
       if (now - lastLeaveAt < IDLE_BLUR_MS) return;
       lastLeaveAt = now;
       dispatchIdleLeave();
+      hideIdleOverlays();
     } catch (e) {}
   }
   try { setInterval(idleTick, 500); } catch (e) {}

@@ -100,6 +100,13 @@ class MainActivity : Activity() {
     private lateinit var bookmarks: BookmarkStore
     private lateinit var updater: AppUpdater
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val cursorAutoHideRunnable: Runnable = Runnable {
+        if (fullscreenVideoActive()) {
+            cursorAutoHidden = true
+            mainHandler.removeCallbacks(cursorAutoHideRunnable)
+            syncOverlayVisibility()
+        }
+    }
     private val blockedRequests = AtomicInteger(0)
     private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -122,6 +129,7 @@ class MainActivity : Activity() {
     private var cursorY = 0f
     private var clickPending = false
     private var lastScrollAt = 0L
+    private var cursorAutoHidden = false
     private var navMode = NavMode.DIRECT
     private var navReady = false
     private var pageFullscreen = false
@@ -385,6 +393,7 @@ class MainActivity : Activity() {
             }
             fullscreenView = view
             fullscreenCallback = callback
+            cursorAutoHidden = false
             toolbarVisible = false
             toolbar.visibility = View.GONE
             webView.visibility = View.GONE
@@ -977,17 +986,45 @@ class MainActivity : Activity() {
         shieldDialog?.isShowing == true || avDialog?.isShowing == true ||
             updateDialog?.isShowing == true
 
+    private fun fullscreenVideoActive(): Boolean =
+        fullscreenView != null || pageFullscreen
+
+    private fun scheduleCursorAutoHide() {
+        mainHandler.removeCallbacks(cursorAutoHideRunnable)
+        if (fullscreenVideoActive() && !cursorAutoHidden) {
+            mainHandler.postDelayed(cursorAutoHideRunnable, CURSOR_IDLE_HIDE_MS)
+        }
+    }
+
+    /** Reveals the virtual pointer on input and restarts its inactivity timer in fullscreen. */
+    private fun revealCursorOnInput() {
+        if (cursorAutoHidden) {
+            cursorAutoHidden = false
+            syncOverlayVisibility()
+        } else if (fullscreenVideoActive()) {
+            scheduleCursorAutoHide()
+        }
+    }
+
     private fun syncOverlayVisibility() {
         val dialogShowing = isAnyDialogShowing()
         toolbar.visibility = if (toolbarVisible) View.VISIBLE else View.GONE
+        if (!fullscreenVideoActive()) cursorAutoHidden = false
 
         // In fullscreen CustomView and pointer mode the pointer is visible so controls
         // are reachable. In page fullscreen of direct mode, the frame's native
-        // Tab/key control is used instead (no pointer).
+        // Tab/key control is used instead (no pointer). While a video fills the
+        // screen in pointer mode, the pointer hides after a short idle period and
+        // reappears on the next key press.
         val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
-        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive
+        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive && !cursorAutoHidden
         cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
-        if (cursorVisible) cursorView.bringToFront()
+        if (cursorVisible) {
+            cursorView.bringToFront()
+            scheduleCursorAutoHide()
+        } else {
+            mainHandler.removeCallbacks(cursorAutoHideRunnable)
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1958,12 +1995,14 @@ class MainActivity : Activity() {
         pageFullscreen = on
         if (!on || changed) fsFocusState = 0
         if (on && changed) {
+            cursorAutoHidden = false
             if (root.width > 0 && root.height > 0) {
                 cursorX = root.width / 2f
                 cursorY = root.height / 2f
                 positionCursor()
             }
         }
+        if (!on) cursorAutoHidden = false
         if (changed) sendBridgeCommand("resetFocus")
         syncOverlayVisibility()
     }
@@ -1983,6 +2022,7 @@ class MainActivity : Activity() {
     }
 
     private fun moveCursor(dx: Float, dy: Float) {
+        revealCursorOnInput()
         val width = root.width.toFloat()
         val height = root.height.toFloat()
         if (width <= 0f || height <= 0f) return
@@ -2030,6 +2070,7 @@ class MainActivity : Activity() {
 
     private fun clickAtCursor() {
         if (clickPending) return
+        revealCursorOnInput()
 
         val rootLocation = IntArray(2)
         root.getLocationOnScreen(rootLocation)
@@ -2251,6 +2292,7 @@ class MainActivity : Activity() {
         private const val ERROR_URL = "https://couchbrowser.local/error"
         private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
         private const val KEY_NAV_MODE = "nav_mode"
+        private const val CURSOR_IDLE_HIDE_MS = 2500L
         private const val KEY_UPDATE_LAST_CHECK = "update_last_check"
         private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
