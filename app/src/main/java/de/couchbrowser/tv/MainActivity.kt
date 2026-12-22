@@ -1812,6 +1812,8 @@ class MainActivity : Activity() {
             return
         }
         var session: PackageInstaller.Session? = null
+        var sessionId = -1
+        var committed = false
         try {
             val installer = packageManager.packageInstaller
             val size = file.length()
@@ -1820,17 +1822,24 @@ class MainActivity : Activity() {
             ).apply {
                 setSize(size)
             }
-            val sessionId = installer.createSession(params)
+            sessionId = installer.createSession(params)
             session = installer.openSession(sessionId)
             session.openWrite("update.apk", 0L, size).use { out ->
                 file.inputStream().use { input -> input.copyTo(out) }
                 session.fsync(out)
             }
             session.commit(installStatusIntent(sessionId).intentSender)
+            committed = true
             updateStatusText?.text = getString(R.string.update_install_started)
             pendingInstallFile = null
             file.delete()
         } catch (e: Exception) {
+            if (!committed && sessionId >= 0) {
+                try {
+                    packageManager.packageInstaller.abandonSession(sessionId)
+                } catch (_: Exception) {
+                }
+            }
             pendingInstallFile = null
             updateStatusText?.text = getString(
                 R.string.update_install_failed,

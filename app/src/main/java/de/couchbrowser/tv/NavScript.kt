@@ -436,13 +436,20 @@ internal object NavScript {
   function select(el, shouldFocus) {
     if (!el) return;
     if (current && current !== el) clearRing(current);
+    var willFocus = shouldFocus !== false && el !== menuHost && !isEditable(el);
     try {
       var ae = document.activeElement;
-      if (ae && ae !== el && isEditable(ae) && ae.blur) ae.blur();
+      // If the new target is not actually focused (editable fields, menuHost,
+      // auto-focus), blur the previous element so stale :focus styles and
+      // pseudo-elements (e.g. bookmark tiles) do not stay highlighted.
+      if (ae && ae !== el && ae !== document.body && ae !== document.documentElement &&
+          ae.blur && (isEditable(ae) || !willFocus)) {
+        ae.blur();
+      }
     } catch (e) {}
     current = el;
     setRing(el);
-    if (shouldFocus !== false && el !== menuHost && !isEditable(el)) {
+    if (willFocus) {
       try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
     }
     ensureVisible(el);
