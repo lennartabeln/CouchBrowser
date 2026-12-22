@@ -764,35 +764,67 @@ internal object NavScript {
     if (!el) return null;
     var node = el.parentElement;
     var depth = 0;
+    var listFallback = null;
     while (node && node !== document.body && node !== document.documentElement && depth < 80) {
       depth++;
-      var strict = false;
+      var strictRole = false;
       var listLike = false;
       try {
         var role = (node.getAttribute('role') || '').toLowerCase();
         var tag = node.tagName;
         if (role === 'menu' || role === 'listbox' || role === 'dialog' ||
             role === 'alertdialog' || role === 'tree' || role === 'tablist') {
-          strict = true;
+          strictRole = true;
         }
-        if (node.getAttribute('aria-modal') === 'true' || tag === 'DIALOG') strict = true;
+        if (node.getAttribute('aria-modal') === 'true' || tag === 'DIALOG') strictRole = true;
         if (tag === 'UL' || tag === 'OL' || tag === 'NAV') listLike = true;
       } catch (e) {}
       var scrollable = isScrollableY(node) || isScrollableX(node);
-      if (strict || scrollable || listLike) {
+      var overlay = isOverlayLike(node);
+      if (strictRole || scrollable || listLike) {
         var count = 0;
         for (var i = 0; i < list.length; i++) {
           try { if (node.contains(list[i].el)) count++; } catch (e2) {}
         }
         if (count >= 2) {
-          var overlay = isOverlayLike(node);
-          return {
-            el: node,
-            strict: strict || (overlay && (scrollable || listLike))
-          };
+          // Prefer a real scrollable/modal container over nested <ul>/<nav>
+          // wrappers, so the whole menu scrolls and keeps focus inside.
+          if (strictRole || scrollable) {
+            return { el: node, strict: strictRole || overlay };
+          }
+          if (overlay) {
+            return { el: node, strict: true };
+          }
+          // Plain nested list: keep looking for a surrounding scrollable menu
+          // wrapper, falling back to the outermost list if there is none.
+          listFallback = { el: node, strict: false };
         }
       }
       node = node.parentElement;
+    }
+    return listFallback;
+  }
+
+  /** Finds an open popup menu controlled by/sibling to a trigger button (e.g. "On this page"). */
+  function openPopupScope(el, list) {
+    if (!el) return null;
+    var wrapper = el.parentElement;
+    var depth = 0;
+    while (wrapper && wrapper !== document.body && wrapper !== document.documentElement && depth < 4) {
+      depth++;
+      var children = wrapper.children || [];
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (!child || child === el || (child.contains && child.contains(el))) continue;
+        if (!isOverlayLike(child)) continue;
+        if (!(isScrollableY(child) || isScrollableX(child))) continue;
+        var count = 0;
+        for (var j = 0; j < list.length; j++) {
+          try { if (child.contains(list[j].el)) count++; } catch (e) {}
+        }
+        if (count >= 2) return { el: child, strict: true };
+      }
+      wrapper = wrapper.parentElement;
     }
     return null;
   }
@@ -868,7 +900,7 @@ internal object NavScript {
    * Pointer mode scroll: scroll the scrollable element under the pointer (menu,
    * popup, list, ...) first; only fall back to the whole page when there is none.
    */
-  function scrollTargetAt(x, y, dir) {
+  function scrollableNodeAtPoint(x, y, dir, includeBlocked, overlayOnly) {
     var els = [];
     try {
       if (document.elementsFromPoint) els = document.elementsFromPoint(x, y) || [];
@@ -887,12 +919,40 @@ internal object NavScript {
                 node.scrollHeight > node.clientHeight + 2) {
               var max = node.scrollHeight - node.clientHeight;
               var can = dir > 0 ? node.scrollTop < max - 1 : node.scrollTop > 1;
-              if (can) return node;
+              if ((can || includeBlocked) && (!overlayOnly || isOverlayLike(node))) {
+                return node;
+              }
             }
           } catch (e2) {}
         }
         node = node.parentElement;
       }
+    }
+    return null;
+  }
+
+  function scrollTargetAt(x, y, dir) {
+    var target = scrollableNodeAtPoint(x, y, dir, false, false);
+    if (target) return target;
+    // Popup menus often end a few pixels above the screen edge while the pointer
+    // reaches the very edge: probe nearby vertical positions to find that menu.
+    var vh = window.innerHeight || 0;
+    var offsets = [-8, 8, -16, 16, -24, 24, -32, 32, -48, 48, -64, 64, -96, 96, -128, 128];
+    for (var i = 0; i < offsets.length; i++) {
+      var py = y + offsets[i];
+      if (py < 0 || py > vh) continue;
+      target = scrollableNodeAtPoint(x, py, dir, false, false);
+      if (target) return target;
+    }
+    // At the end of an overlay menu/list, keep scrolling contained inside it
+    // instead of moving the page behind the open menu.
+    target = scrollableNodeAtPoint(x, y, dir, true, true);
+    if (target) return target;
+    for (var j = 0; j < offsets.length; j++) {
+      var py2 = y + offsets[j];
+      if (py2 < 0 || py2 > vh) continue;
+      target = scrollableNodeAtPoint(x, py2, dir, true, true);
+      if (target) return target;
     }
     return null;
   }
@@ -904,24 +964,25 @@ internal object NavScript {
     if (vw <= 0 || vh <= 0) return false;
     var x = Math.max(0, Math.min(vw, fx * vw));
     var y = Math.max(0, Math.min(vh, fy * vh));
-    var delta = dir * 120;
+    var pageDelta = dir * 120;
     var target = scrollTargetAt(x, y, dir);
     if (target) {
+      var step = Math.max(48, Math.min(96, Math.round((target.clientHeight || 320) * 0.22)));
+      var delta = dir * step;
       var before = target.scrollTop;
       try { target.scrollBy({ top: delta, behavior: 'instant' }); }
       catch (e) { try { target.scrollTop = before + delta; } catch (e2) {} }
       if (Math.abs(target.scrollTop - before) > 1) return true;
       // Custom scroll containers may only react to wheel events.
       try {
-        var elAt = document.elementFromPoint(x, y) || target;
         var ev = new WheelEvent('wheel', {
           deltaY: delta, deltaMode: 0, bubbles: true, cancelable: true, view: window
         });
-        elAt.dispatchEvent(ev);
+        target.dispatchEvent(ev);
         return true;
       } catch (e3) {}
     }
-    return doWindowScroll(delta);
+    return doWindowScroll(pageDelta);
   }
 
   // ---------------------------------------------------------------------------------------
@@ -962,6 +1023,7 @@ internal object NavScript {
       return true;
     }
     var scope = focusScope(current, list);
+    if (!scope && dir === 'down') scope = openPopupScope(current, list);
     if (scope) {
       var scoped = candidatesIn(scope.el, list);
       var bestScoped = pickInDirection(curRect, scoped, dir);
@@ -976,8 +1038,8 @@ internal object NavScript {
           if (anc && (!scope.strict || scope.el.contains(anc))) scrollTarget = anc;
         }
         if (scrollTarget && canScroll(scrollTarget, dirInt)) {
-          var step = Math.max(48, Math.min(180,
-            Math.round((scrollTarget.clientHeight || 320) * 0.35)));
+          var step = Math.max(48, Math.min(120,
+            Math.round((scrollTarget.clientHeight || 320) * 0.22)));
           if (scrollElementBy(scrollTarget, dirInt, step)) {
             var updated = candidates();
             var curR2 = rectOf(current) || curRect;
