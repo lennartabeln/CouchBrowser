@@ -57,7 +57,7 @@ object LocalPages {
   }
   header { max-width: 1300px; }
   h1 { margin: 0; font-size: 38px; font-weight: 700; letter-spacing: .3px; }
-  h1 span { color: #ffb300; }
+  h1 span { color: #ff2ec4; }
   .sub { margin: 6px 0 0; font-size: 18px; color: #93a6bb; }
   form { display: flex; gap: 14px; max-width: 1100px; margin: 26px 0 34px; }
   #q {
@@ -67,13 +67,13 @@ object LocalPages {
     -webkit-user-select: text; user-select: text;
   }
   #q::placeholder { color: #7d90a6; }
-  #q:focus { border-color: #ffb300; box-shadow: 0 0 0 4px rgba(255,179,0,.22); }
+  #q:focus { border-color: #ff2ec4; box-shadow: 0 0 0 4px rgba(255,46,196,.22); }
   button {
     height: 62px; padding: 0 32px; border: 0; border-radius: 14px;
-    background: #ffb300; color: #1a1200; font-size: 24px; font-weight: 700;
+    background: #ff2ec4; color: #1a0a20; font-size: 24px; font-weight: 700;
     font-family: inherit; cursor: pointer;
   }
-  button:active { background: #ffc433; }
+  button:active { background: #ff66d9; }
   .section {
     display: flex; align-items: baseline; gap: 14px;
     margin: 0 0 16px; font-size: 24px; font-weight: 700;
@@ -91,29 +91,29 @@ object LocalPages {
     background: linear-gradient(135deg, #1b2b3e 0%, #131c27 100%);
     border: 2px solid #263a52;
   }
-  .tile a.main:active { border-color: #ffb300; background: #22364d; }
+  .tile a.main:active { border-color: #ff2ec4; background: #22364d; }
   .tile a.main:focus {
-    outline: 4px solid #ffb300; outline-offset: 3px;
-    box-shadow: 0 0 0 6px rgba(0,0,0,.6), 0 0 18px rgba(255,179,0,.55);
+    outline: 4px solid #ff2ec4; outline-offset: 3px;
+    box-shadow: 0 0 0 6px rgba(0,0,0,.6), 0 0 18px rgba(255,46,196,.55);
   }
   .tile a.main:focus::after {
     content: "Hold OK for options";
     position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%);
     padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,.9);
-    border: 1px solid #ffb300; color: #fff; font-size: 13px; white-space: nowrap;
+    border: 1px solid #ff2ec4; color: #fff; font-size: 13px; white-space: nowrap;
     pointer-events: none; z-index: 2;
   }
   .tile.moving a.main {
-    border-color: #ffb300;
+    border-color: #ff2ec4;
     background: #22364d;
-    box-shadow: 0 0 0 4px rgba(255,179,0,.35), 0 0 22px rgba(255,179,0,.55);
+    box-shadow: 0 0 0 4px rgba(255,179,0,.35), 0 0 22px rgba(255,46,196,.55);
   }
   .tile.moving a.main:focus::after {
     content: "D-pad: move · OK: save · Back: cancel";
   }
   #moveHint {
     position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-    padding: 10px 18px; border-radius: 999px; background: #ffb300; color: #1a1200;
+    padding: 10px 18px; border-radius: 999px; background: #ff2ec4; color: #1a0a20;
     font-size: 16px; font-weight: 700; z-index: 50; box-shadow: 0 4px 16px rgba(0,0,0,.5);
     pointer-events: none;
   }
@@ -124,7 +124,7 @@ object LocalPages {
     font-size: 16px;
   }
   .undo-bar a {
-    padding: 8px 16px; border-radius: 8px; background: #ffb300; color: #1a1200;
+    padding: 8px 16px; border-radius: 8px; background: #ff2ec4; color: #1a0a20;
     text-decoration: none; font-weight: 700;
   }
   .update-note {
@@ -133,7 +133,7 @@ object LocalPages {
     color: #ffcf5c; font-size: 14px; font-weight: 500; letter-spacing: 0;
     text-decoration: none; vertical-align: middle;
   }
-  .update-note:focus { outline: 3px solid #ffb300; outline-offset: 2px; }
+  .update-note:focus { outline: 3px solid #ff2ec4; outline-offset: 2px; }
   .badge {
     flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px;
     display: flex; align-items: center; justify-content: center;
@@ -306,7 +306,7 @@ $tiles
   .card { max-width: 760px; padding: 36px 44px; text-align: center; }
   .mark {
     width: 84px; height: 84px; margin: 0 auto 22px; border-radius: 42px;
-    border: 5px solid #ffb300; color: #ffb300; font-size: 46px; font-weight: 700;
+    border: 5px solid #ff2ec4; color: #ff2ec4; font-size: 46px; font-weight: 700;
     line-height: 74px;
   }
   h1 { margin: 0 0 14px; font-size: 38px; }
@@ -319,9 +319,9 @@ $tiles
     background: #1f2a37; color: #fff; font-size: 22px; font-weight: 700; text-decoration: none;
     border: 2px solid #31445b;
   }
-  a.btn.primary { background: #ffb300; color: #1a1200; border-color: #ffb300; }
-  a.btn:active { border-color: #ffb300; background: #2a3a4f; }
-  a.btn.primary:active { background: #ffc433; }
+  a.btn.primary { background: #ff2ec4; color: #1a0a20; border-color: #ff2ec4; }
+  a.btn:active { border-color: #ff2ec4; background: #2a3a4f; }
+  a.btn.primary:active { background: #ff66d9; }
 </style>
 </head>
 <body>
@@ -360,7 +360,7 @@ $tiles
   .card { max-width: 780px; padding: 36px 44px; text-align: center; }
   .mark {
     width: 84px; height: 84px; margin: 0 auto 22px; border-radius: 42px;
-    border: 5px solid #ffb300; color: #ffb300; font-size: 46px; font-weight: 700;
+    border: 5px solid #ff2ec4; color: #ff2ec4; font-size: 46px; font-weight: 700;
     line-height: 74px;
   }
   h1 { margin: 0 0 14px; font-size: 38px; }
@@ -373,9 +373,9 @@ $tiles
     background: #1f2a37; color: #fff; font-size: 22px; font-weight: 700; text-decoration: none;
     border: 2px solid #31445b;
   }
-  a.btn.primary { background: #ffb300; color: #1a1200; border-color: #ffb300; }
-  a.btn:active { border-color: #ffb300; background: #2a3a4f; }
-  a.btn.primary:active { background: #ffc433; }
+  a.btn.primary { background: #ff2ec4; color: #1a0a20; border-color: #ff2ec4; }
+  a.btn:active { border-color: #ff2ec4; background: #2a3a4f; }
+  a.btn.primary:active { background: #ff66d9; }
 </style>
 </head>
 <body>

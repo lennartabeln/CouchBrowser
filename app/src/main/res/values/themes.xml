@@ -2,7 +2,7 @@
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:colorAccent">#FFB300</item>
+        <item name="android:colorAccent">#FF2EC4</item>
         <item name="android:colorPrimary">#0E141C</item>
         <item name="android:colorPrimaryDark">#000000</item>
         <item name="android:windowNoTitle">true</item>
