@@ -83,8 +83,43 @@ internal object NavScript {
     return !!(document.documentElement && document.documentElement.contains(el));
   }
 
+  // The shield wrapper patches getComputedStyle/getBoundingClientRect for page
+  // scripts. Navigation uses the original functions and checks isBait/isHidden
+  // itself, avoiding Proxy and selector-matching overhead on every measurement.
+  function rawStyle(el) {
+    try {
+      var s = window.__couchShield;
+      if (s && s.rawStyle) return s.rawStyle(el);
+    } catch (e) {}
+    try { return getComputedStyle(el); } catch (e) { return null; }
+  }
+
   function rectOf(el) {
+    try {
+      var s = window.__couchShield;
+      if (s && s.rawRect) {
+        var raw = s.rawRect(el);
+        if (raw) return raw;
+      }
+    } catch (e) {}
     try { return el.getBoundingClientRect(); } catch (e) { return null; }
+  }
+
+  // Cache the (live) CSSStyleDeclaration object per element. Repeated reads
+  // during spatial navigation then avoid repeated style lookups.
+  var styleCache = (typeof WeakMap === 'function') ? new WeakMap() : null;
+  function styleOf(el) {
+    if (!el) return null;
+    if (styleCache) {
+      var cached = null;
+      try { cached = styleCache.get(el); } catch (e) {}
+      if (cached) return cached;
+    }
+    var cs = rawStyle(el);
+    if (cs && styleCache) {
+      try { styleCache.set(el, cs); } catch (e) {}
+    }
+    return cs;
   }
 
   function isEditable(el) {
@@ -132,13 +167,35 @@ internal object NavScript {
     return out;
   }
 
-  function pointerExtras() {
+  function pointerExtras(baseList) {
     if (!document.body) return [];
     var t = now();
-    if (lastScan > 0 && t - lastScan < 900) return extras;
-    if (!extrasDirty && lastScan > 0 && t - lastScan < 2400) return extras;
+    // Pages with constant DOM mutations (video players, chat, counters) must
+    // not trigger a full-document style scan on every D-pad press.
+    if (lastScan > 0) {
+      var age = t - lastScan;
+      if (age < 700) return extras;
+      if (!extrasDirty && age < 3200) return extras;
+    }
     extrasDirty = false;
     lastScan = t;
+    var baseSet = (typeof WeakSet === 'function') ? new WeakSet() : null;
+    if (baseSet && baseList) {
+      for (var bi = 0; bi < baseList.length; bi++) {
+        try { baseSet.add(baseList[bi]); } catch (e) {}
+      }
+    }
+    function insideBase(el) {
+      if (baseSet) {
+        var p = el;
+        while (p && p !== document.body && p !== document.documentElement) {
+          if (baseSet.has(p)) return true;
+          p = p.parentElement;
+        }
+        return false;
+      }
+      try { return !!(el.closest && el.closest(BASE)); } catch (e) { return false; }
+    }
     var found = [];
     var all;
     try { all = document.body.querySelectorAll('*'); } catch (e) { all = []; }
@@ -148,14 +205,16 @@ internal object NavScript {
       var id = el.id || '';
       if (id === '__tv_nav_style' || id === '__tv_menu_host') continue;
       var tag = el.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'BR' || tag === 'OPTION') continue;
-      try { if (el.closest && el.closest(BASE)) continue; } catch (e) {}
-      var cs;
-      try { cs = getComputedStyle(el); } catch (e) { continue; }
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' ||
+          tag === 'BR' || tag === 'OPTION' || tag === 'HEAD' || tag === 'TITLE' ||
+          tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SOURCE' || tag === 'TRACK') continue;
+      if (insideBase(el)) continue;
+      var cs = rawStyle(el);
       if (!cs || cs.cursor !== 'pointer') continue;
       var p = el.parentElement;
       if (p && p !== document.body) {
-        try { if (getComputedStyle(p).cursor === 'pointer') continue; } catch (e) {}
+        var pcs = rawStyle(p);
+        if (pcs && pcs.cursor === 'pointer') continue;
       }
       found.push(el);
     }
@@ -165,22 +224,28 @@ internal object NavScript {
 
   function collect() {
     var arr = [];
-    var seen = [];
+    var seen = (typeof WeakSet === 'function') ? new WeakSet() : null;
+    var seenArr = [];
     function add(el) {
       if (!el) return;
-      for (var i = 0; i < seen.length; i++) if (seen[i] === el) return;
-      seen.push(el);
+      if (seen) {
+        if (seen.has(el)) return;
+        seen.add(el);
+      } else {
+        if (seenArr.indexOf(el) >= 0) return;
+        seenArr.push(el);
+      }
       arr.push(el);
     }
     var b = baseElements();
     for (var i = 0; i < b.length; i++) add(b[i]);
-    var ex = pointerExtras();
+    var ex = pointerExtras(b);
     for (var j = 0; j < ex.length; j++) add(ex[j]);
     if (MODE === 'direct' && menuHost && isConn(menuHost)) add(menuHost);
     return arr;
   }
 
-  function isElementAlive(el) {
+  function isElementAlive(el, r) {
     if (!isConn(el)) return false;
     if (el.disabled) return false;
     // Do not target overlays or ad/bait elements hidden by protection.
@@ -190,10 +255,9 @@ internal object NavScript {
         if (window.__couchShield.isBait && window.__couchShield.isBait(el)) return false;
       }
     } catch (e) {}
-    var r = rectOf(el);
+    if (!r) r = rectOf(el);
     if (!r || r.width < 4 || r.height < 4) return false;
-    var cs;
-    try { cs = getComputedStyle(el); } catch (e) { return true; }
+    var cs = styleOf(el);
     if (!cs) return true;
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
     var op = parseFloat(cs.opacity);
@@ -202,38 +266,77 @@ internal object NavScript {
     return true;
   }
 
-  function isClippedByAncestor(el, r) {
-    var p = el ? el.parentElement : null;
-    var depth = 0;
-    while (p && p !== document.body && p !== document.documentElement && depth < 80) {
-      depth++;
+  // Per-call ancestor cache: overlap containers repeat across candidates, so
+  // their computed overflow and rect are resolved once per navigation update.
+  function makeClipLookup() {
+    var map = (typeof WeakMap === 'function') ? new WeakMap() : null;
+    var keys = [];
+    var vals = [];
+    return function (p) {
+      if (!p) return null;
+      if (map) {
+        var cached = map.get(p);
+        if (cached !== undefined) return cached;
+      } else {
+        var idx = keys.indexOf(p);
+        if (idx >= 0) return vals[idx];
+      }
+      var res = false;
       try {
-        var cs = getComputedStyle(p);
+        var cs = styleOf(p);
         if (cs && /(hidden|clip|auto|scroll|overlay)/.test(
             (cs.overflowY || '') + ' ' + (cs.overflowX || ''))) {
           var pr = rectOf(p);
-          if (pr) {
-            var w = Math.min(r.right, pr.right) - Math.max(r.left, pr.left);
-            var h = Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top);
-            if (w < 4 || h < 4) return true;
-          }
+          if (pr) res = pr;
         }
       } catch (e) {}
+      if (map) {
+        try { map.set(p, res); } catch (e) {}
+      } else {
+        keys.push(p);
+        vals.push(res);
+      }
+      return res;
+    };
+  }
+
+  function isClippedByAncestor(el, r, clipOf) {
+    var p = el ? el.parentElement : null;
+    var depth = 0;
+    while (p && p !== document.body && p !== document.documentElement && depth < 60) {
+      depth++;
+      var pr = null;
+      if (clipOf) {
+        pr = clipOf(p);
+      } else {
+        try {
+          var cs = styleOf(p);
+          if (cs && /(hidden|clip|auto|scroll|overlay)/.test(
+              (cs.overflowY || '') + ' ' + (cs.overflowX || ''))) {
+            pr = rectOf(p);
+          }
+        } catch (e) {}
+      }
+      if (pr) {
+        var w = Math.min(r.right, pr.right) - Math.max(r.left, pr.left);
+        var h = Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top);
+        if (w < 4 || h < 4) return true;
+      }
       p = p.parentElement;
     }
     return false;
   }
 
   function isCandidateVisible(el) {
-    if (!isElementAlive(el)) return false;
     var r = rectOf(el);
-    if (!r) return false;
+    if (!r || r.width < 4 || r.height < 4) return false;
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
     if (vw <= 0 || vh <= 0) return false;
     var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
     var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
     if (overlapW < 4 || overlapH < 4) return false;
+    if (!isElementAlive(el, r)) return false;
     if (isClippedByAncestor(el, r)) return false;
     return true;
   }
@@ -241,9 +344,21 @@ internal object NavScript {
   function candidates() {
     var els = collect();
     var out = [];
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    if (vw <= 0 || vh <= 0) return out;
+    var clipOf = makeClipLookup();
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
-      if (isCandidateVisible(el)) out.push({ el: el, r: rectOf(el) });
+      // Cheap geometry filter first; style/shield checks only for on-screen elements.
+      var r = rectOf(el);
+      if (!r || r.width < 4 || r.height < 4) continue;
+      var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
+      var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+      if (overlapW < 4 || overlapH < 4) continue;
+      if (!isElementAlive(el, r)) continue;
+      if (isClippedByAncestor(el, r, clipOf)) continue;
+      out.push({ el: el, r: r });
     }
     return out;
   }
@@ -272,9 +387,9 @@ internal object NavScript {
     while (p && p !== document.body && p !== document.documentElement && depth < 60) {
       depth++;
       try {
-        var cs = getComputedStyle(p);
+        var cs = styleOf(p);
         if (cs && /(auto|scroll|overlay)/.test(cs.overflowY)) {
-          var pr = p.getBoundingClientRect();
+          var pr = rectOf(p);
           if (r.top < pr.top + 6 || r.bottom > pr.bottom - 6) {
             var target = p.scrollTop + ((r.top + r.bottom) / 2 - (pr.top + pr.bottom) / 2);
             var max = Math.max(0, p.scrollHeight - p.clientHeight);
@@ -301,7 +416,7 @@ internal object NavScript {
       while (a && a !== document.body && a !== document.documentElement && d < 40) {
         d++;
         try {
-          var acs = getComputedStyle(a);
+          var acs = styleOf(a);
           if (acs && acs.position === 'fixed') { fixed = true; break; }
         } catch (e) {}
         a = a.parentElement;
@@ -723,7 +838,7 @@ internal object NavScript {
     var p = el ? el.parentElement : null;
     while (p && p !== document.body && p !== document.documentElement) {
       try {
-        var cs = getComputedStyle(p);
+        var cs = styleOf(p);
         if (cs && /(auto|scroll|overlay)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 4) return p;
       } catch (e) {}
       p = p.parentElement;
@@ -734,7 +849,7 @@ internal object NavScript {
   function isScrollableY(el) {
     if (!el) return false;
     try {
-      var cs = getComputedStyle(el);
+      var cs = styleOf(el);
       if (!cs || !/(auto|scroll|overlay)/.test(cs.overflowY)) return false;
       return el.scrollHeight > el.clientHeight + 2;
     } catch (e) { return false; }
@@ -743,7 +858,7 @@ internal object NavScript {
   function isScrollableX(el) {
     if (!el) return false;
     try {
-      var cs = getComputedStyle(el);
+      var cs = styleOf(el);
       if (!cs || !/(auto|scroll|overlay)/.test(cs.overflowX)) return false;
       return el.scrollWidth > el.clientWidth + 2;
     } catch (e) { return false; }
@@ -752,7 +867,7 @@ internal object NavScript {
   function isOverlayLike(el) {
     if (!el) return false;
     try {
-      var cs = getComputedStyle(el);
+      var cs = styleOf(el);
       if (!cs) return false;
       if (cs.position === 'fixed') return true;
       if (cs.position === 'absolute') {
@@ -796,6 +911,7 @@ internal object NavScript {
         var count = 0;
         for (var i = 0; i < list.length; i++) {
           try { if (node.contains(list[i].el)) count++; } catch (e2) {}
+          if (count >= 2) break;
         }
         if (count >= 2) {
           // Prefer a real scrollable/modal container over nested <ul>/<nav>
@@ -832,6 +948,7 @@ internal object NavScript {
         var count = 0;
         for (var j = 0; j < list.length; j++) {
           try { if (child.contains(list[j].el)) count++; } catch (e) {}
+          if (count >= 2) break;
         }
         if (count >= 2) return { el: child, strict: true };
       }
@@ -925,7 +1042,7 @@ internal object NavScript {
       while (node && node !== document.body && node !== document.documentElement) {
         if (node.nodeType === 1) {
           try {
-            var cs = getComputedStyle(node);
+            var cs = styleOf(node);
             if (cs && /(auto|scroll|overlay)/.test(cs.overflowY) &&
                 node.scrollHeight > node.clientHeight + 2) {
               var max = node.scrollHeight - node.clientHeight;
@@ -1191,8 +1308,17 @@ internal object NavScript {
     var startObserver = function () {
       patchFrameAttrs();
       if (!document.body) return;
+      var framePatchScheduled = false;
       try {
-        var obs = new MutationObserver(function () { extrasDirty = true; patchFrameAttrs(); });
+        var obs = new MutationObserver(function () {
+          extrasDirty = true;
+          if (framePatchScheduled) return;
+          framePatchScheduled = true;
+          setTimeout(function () {
+            framePatchScheduled = false;
+            patchFrameAttrs();
+          }, 200);
+        });
         obs.observe(document.body, { childList: true, subtree: true });
       } catch (e) {}
     };

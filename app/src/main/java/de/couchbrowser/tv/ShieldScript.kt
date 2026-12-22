@@ -114,9 +114,25 @@ internal object ShieldScript {
     '[aria-label="Advertisement"]'
   ].join(',');
 
+  // Bait status is queried by getBoundingClientRect/getComputedStyle wrappers on
+  // almost every measurement; cache selector matches briefly so navigation and
+  // page scripts do not pay the full selector match repeatedly.
+  var baitCache = (typeof WeakMap === 'function') ? new WeakMap() : null;
   function isBait(el) {
     if (!el || el.nodeType !== 1 || !el.matches) return false;
-    try { return el.matches(BAIT_SELECTOR); } catch (e) { return false; }
+    var t = Date.now();
+    if (baitCache) {
+      try {
+        var cached = baitCache.get(el);
+        if (cached && (t - cached.t) < 1500) return cached.v;
+      } catch (e) {}
+    }
+    var value = false;
+    try { value = el.matches(BAIT_SELECTOR); } catch (e) {}
+    if (baitCache) {
+      try { baitCache.set(el, { v: value, t: t }); } catch (e) {}
+    }
+    return value;
   }
 
   function wrapGetter(obj, prop, fake) {
@@ -422,19 +438,23 @@ internal object ShieldScript {
   // Observe new / changed nodes
   // ---------------------------------------------------------------------------------------
   var pending = [];
+  var pendingSet = (typeof WeakSet === 'function') ? new WeakSet() : null;
   var scheduled = false;
 
   function processPending() {
     scheduled = false;
     var list = pending;
     pending = [];
+    pendingSet = (typeof WeakSet === 'function') ? new WeakSet() : null;
     if (!doc.body) return;
-    for (var i = 0; i < list.length && i < 40; i++) {
+    // Bound the work per batch so pages with constant attribute/style churn
+    // (video players, counters) cannot repeatedly block the JS thread.
+    for (var i = 0; i < list.length && i < 12; i++) {
       var n = list[i];
       try {
         if (!n || !doc.documentElement.contains(n)) continue;
-        if (n.nodeType === 1) scanTexts(n, 3000);
-        else if (n.nodeType === 3 && n.parentElement) scanTexts(n.parentElement, 3000);
+        if (n.nodeType === 1) scanTexts(n, 1200);
+        else if (n.nodeType === 3 && n.parentElement) scanTexts(n.parentElement, 1200);
       } catch (e) {}
     }
     reapply();
@@ -442,6 +462,10 @@ internal object ShieldScript {
 
   function queueNode(node) {
     if (!node) return;
+    if (pendingSet) {
+      if (pendingSet.has(node)) return;
+      try { pendingSet.add(node); } catch (e) {}
+    }
     if (pending.length < 80) pending.push(node);
     if (scheduled) return;
     scheduled = true;
@@ -497,6 +521,19 @@ internal object ShieldScript {
     isBait: isBait,
     isHidden: function (el) {
       try { return !!(el && el.closest && el.closest('[data-couch-suppressed]')); } catch (e) { return false; }
+    },
+    // Unwrapped primitives for internal scripts (NavScript/BridgeScript) that
+    // must not pay for page-facing proxies or selector matching on every call.
+    rawStyle: function (el) {
+      try {
+        return origGCS ? origGCS.call(win, el) : win.getComputedStyle(el);
+      } catch (e) { return null; }
+    },
+    rawRect: function (el) {
+      try {
+        if (origGBR) return origGBR.call(el);
+        return el.getBoundingClientRect();
+      } catch (e) { return null; }
     },
     scan: scanAll
   };
