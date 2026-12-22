@@ -1483,6 +1483,9 @@ class MainActivity : Activity() {
     private fun maybeAutoCheckForUpdate() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_UPDATE_AUTO_CHECK, true)) return
+        val lastFail = prefs.getLong(KEY_UPDATE_LAST_FAIL, 0L)
+        val now = System.currentTimeMillis()
+        if (lastFail > 0L && now >= lastFail && now - lastFail < UPDATE_FAIL_RETRY_MS) return
         checkForUpdates(manual = false)
     }
 
@@ -1547,6 +1550,12 @@ class MainActivity : Activity() {
             val result = updater.checkForUpdate()
             runOnUiThread {
                 updateCheckRunning = false
+                val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                if (result.ok) {
+                    prefs.edit().remove(KEY_UPDATE_LAST_FAIL).apply()
+                } else {
+                    prefs.edit().putLong(KEY_UPDATE_LAST_FAIL, System.currentTimeMillis()).apply()
+                }
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val release = result.release
                 if (result.ok && release != null) {
@@ -2642,6 +2651,15 @@ class MainActivity : Activity() {
     // Downloads (generic browser)
     // ---------------------------------------------------------------------------------------
 
+    private fun sanitizeDownloadName(raw: String): String {
+        val cleaned = raw.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._() \\-]"), "_")
+            .trim()
+            .trim('.', ' ')
+        if (cleaned.isEmpty()) return "download.bin"
+        return cleaned.take(120)
+    }
+
     private fun startDownload(
         url: String,
         userAgent: String?,
@@ -2650,8 +2668,9 @@ class MainActivity : Activity() {
     ) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         try {
-            val guessedName = URLUtil.guessFileName(url, contentDisposition, mimetype)
-            val fileName = File(guessedName).name.ifBlank { "download.bin" }
+            val fileName = sanitizeDownloadName(
+                URLUtil.guessFileName(url, contentDisposition, mimetype)
+            )
             val request = DownloadManager.Request(Uri.parse(url))
             request.setMimeType(mimetype)
             if (!userAgent.isNullOrBlank()) {
@@ -2831,6 +2850,8 @@ class MainActivity : Activity() {
         private const val UNDO_TIMEOUT_MS = 7000L
         private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
+        private const val KEY_UPDATE_LAST_FAIL = "update_last_fail"
+        private const val UPDATE_FAIL_RETRY_MS = 10L * 60L * 1000L
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private val IMAGE_PATH_REGEX =
             Regex("\\.(png|gif|jpe?g|webp|svg|ico|bmp|avif)$")
