@@ -240,8 +240,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   remains active while protection is enabled.
 - The in-app updater queries GitHub's latest release API at most once per 24 hours on
   startup (and on demand from the toolbar update button), compares the release tag with
-  the installed `versionName`, downloads the APK to the app cache, and shares it with the
-  package installer via `FileProvider` (`de.couchbrowser.tv.fileprovider`). Android
+  the installed `versionName`, downloads the APK to the app cache, verifies its size and
+  SHA-256 digest against the GitHub release asset metadata (`digest` field) before sharing
+  it with the package installer via `FileProvider` (`de.couchbrowser.tv.fileprovider`). Android
   requires the `REQUEST_INSTALL_PACKAGES` permission and, on Android 8+, the user's
   "install unknown apps" approval. Installation can only replace the app if the new APK
   is signed with the same key as the installed one.

@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * Checks the project's GitHub releases for a newer version and downloads the
@@ -22,6 +23,7 @@ class AppUpdater(context: Context) {
         val apkUrl: String,
         val apkName: String,
         val apkSize: Long,
+        val apkSha256: String,
         val htmlUrl: String
     )
 
@@ -69,9 +71,11 @@ class AppUpdater(context: Context) {
                 var apkUrl: String? = null
                 var apkName = ""
                 var apkSize = 0L
+                var apkSha256 = ""
                 var fallbackUrl: String? = null
                 var fallbackName = ""
                 var fallbackSize = 0L
+                var fallbackSha256 = ""
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
@@ -79,17 +83,20 @@ class AppUpdater(context: Context) {
                         val url = asset.optString("browser_download_url")
                         if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
                         val size = asset.optLong("size", 0L)
+                        val sha256 = parseSha256Digest(asset.optString("digest"))
                         // Prefer the stable asset name used by the release workflow.
                         if (name.equals("CouchBrowser.apk", ignoreCase = true)) {
                             apkUrl = url
                             apkName = name
                             apkSize = size
+                            apkSha256 = sha256
                             break
                         }
                         if (fallbackUrl == null) {
                             fallbackUrl = url
                             fallbackName = name
                             fallbackSize = size
+                            fallbackSha256 = sha256
                         }
                     }
                 }
@@ -97,9 +104,13 @@ class AppUpdater(context: Context) {
                     apkUrl = fallbackUrl
                     apkName = fallbackName
                     apkSize = fallbackSize
+                    apkSha256 = fallbackSha256
                 }
                 if (apkUrl == null) {
                     return CheckResult(false, null, "The latest release does not contain an APK")
+                }
+                if (apkSha256.isEmpty()) {
+                    return CheckResult(false, null, "Release asset has no SHA-256 digest")
                 }
 
                 val release = Release(
@@ -109,6 +120,7 @@ class AppUpdater(context: Context) {
                     apkUrl = apkUrl,
                     apkName = apkName,
                     apkSize = apkSize,
+                    apkSha256 = apkSha256,
                     htmlUrl = json.optString("html_url")
                 )
                 val newer = compareVersions(version, currentVersionName()) > 0
@@ -150,6 +162,7 @@ class AppUpdater(context: Context) {
                 val total = if (headerLength > 0L) headerLength else release.apkSize
                 var downloaded = 0L
                 var lastPercent = -1
+                val digest = MessageDigest.getInstance("SHA-256")
                 onProgress(0L, total)
                 connection.inputStream.use { input ->
                     tmp.outputStream().use { output ->
@@ -158,6 +171,7 @@ class AppUpdater(context: Context) {
                             val read = input.read(buffer)
                             if (read < 0) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             downloaded += read
                             if (downloaded > MAX_DOWNLOAD_BYTES) {
                                 throw IOException("Update file is too large")
@@ -176,6 +190,16 @@ class AppUpdater(context: Context) {
                 }
                 if (downloaded <= 0L) throw IOException("Downloaded file is empty")
                 if (tmp.length() < 1024L) throw IOException("Downloaded file is invalid")
+                if (total > 0L && downloaded != total) {
+                    throw IOException("Download size mismatch")
+                }
+                if (release.apkSize > 0L && downloaded != release.apkSize) {
+                    throw IOException("Download size does not match release metadata")
+                }
+                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha256.equals(release.apkSha256, ignoreCase = true)) {
+                    throw IOException("SHA-256 verification failed")
+                }
                 if (dest.exists()) dest.delete()
                 if (!tmp.renameTo(dest)) {
                     tmp.copyTo(dest, overwrite = true)
@@ -221,12 +245,21 @@ class AppUpdater(context: Context) {
     }
 
     companion object {
+        private fun parseSha256Digest(digest: String?): String {
+            if (digest == null) return ""
+            val value = digest.trim().lowercase()
+            if (!value.startsWith("sha256:")) return ""
+            val hash = value.substringAfter("sha256:").trim()
+            return if (HEX_SHA256.matches(hash)) hash else ""
+        }
+
         const val GITHUB_OWNER = "lennartabeln"
         const val GITHUB_REPO = "CouchBrowser"
         const val RELEASES_API_URL =
             "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         private const val MAX_REDIRECTS = 5
         private const val MAX_DOWNLOAD_BYTES = 200L * 1024L * 1024L
+        private val HEX_SHA256 = Regex("^[0-9a-f]{64}$")
 
         /** Compares dotted numeric version strings (leading "v" and suffixes are ignored). */
         fun compareVersions(a: String, b: String): Int {
