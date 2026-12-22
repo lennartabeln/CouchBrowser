@@ -78,6 +78,12 @@
     <string name="bookmark_removed">Bookmark removed</string>
     <string name="bookmark_restored">Bookmark restored</string>
     <string name="bookmark_not_possible">This page cannot be saved as a bookmark.</string>
+    <string name="bookmark_menu_title">Bookmark</string>
+    <string name="bookmark_menu_open">Open</string>
+    <string name="bookmark_menu_move_left">Move left</string>
+    <string name="bookmark_menu_move_right">Move right</string>
+    <string name="bookmark_menu_move_top">Move to first</string>
+    <string name="bookmark_menu_delete">Delete bookmark</string>
     <string name="blocked_toast">Blocked: %1$s (ad &amp; tracking filter)</string>
     <string name="ssl_error">Connection aborted: invalid SSL certificate.</string>
     <string name="download_started">Download started</string>

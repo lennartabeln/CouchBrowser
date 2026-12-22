@@ -92,8 +92,9 @@ which you have permission to use them.
 - **Toolbar**: Back, Forward, Reload, Home, address/search field, bookmark, protection
   dialog, A/V sync, app update, direct/pointer mode switch, Close; when focused, a tooltip
   below the toolbar shows the button's function.
-- **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults, removable
-  at any time by holding OK on a tile, with an Undo bar after removal)
+- **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults; hold OK
+  on a tile to open a submenu for opening, deleting, and reordering bookmarks. Deleted
+  bookmarks can be restored from the Undo bar)
 - **Search** via DuckDuckGo (HTML variant) for entries that are not a URL
 - **Downloads** via Android's `DownloadManager`
 - Fullscreen, landscape, keep-screen-on, TV banner, and Leanback launcher entry
@@ -252,6 +253,12 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   is signed with the same key as the installed one.
 - Anti-adblock and player detection logic is intentionally generic (no site- or
   domain-specific rules).
+- Security hardening: remote pages cannot navigate to the internal `couchbrowser.local`
+  host (so they cannot impersonate local pages or trigger `tvhome://` actions); update
+  downloads and redirects are restricted to HTTPS and verified against the SHA-256 digest
+  from the GitHub release API. WebView file/content access is disabled, SSL errors cancel
+  the connection, non-HTTP(S) schemes and popups are blocked, and no JavaScript bridge is
+  exposed to web pages.
 - Popup blocking is strict: pages that use `window.open` for legitimate purposes (e.g.
   OAuth login or player themes) may not work as a result.
 - Page fullscreen is purely a CSS presentation in the WebView (not system fullscreen): the

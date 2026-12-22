@@ -109,6 +109,9 @@ class AppUpdater(context: Context) {
                 if (apkUrl == null) {
                     return CheckResult(false, null, "The latest release does not contain an APK")
                 }
+                if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+                    return CheckResult(false, null, "Release APK URL is not HTTPS")
+                }
                 if (apkSha256.isEmpty()) {
                     return CheckResult(false, null, "Release asset has no SHA-256 digest")
                 }
@@ -219,6 +222,9 @@ class AppUpdater(context: Context) {
         var current = URL(url)
         var redirects = 0
         while (true) {
+            if (!current.protocol.equals("https", ignoreCase = true)) {
+                throw IOException("Insecure URL")
+            }
             val connection = (current.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
@@ -236,7 +242,11 @@ class AppUpdater(context: Context) {
                 if (location.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
                     throw IOException("HTTP $code")
                 }
-                current = URL(current, location)
+                val next = URL(current, location)
+                if (!next.protocol.equals("https", ignoreCase = true)) {
+                    throw IOException("Insecure redirect")
+                }
+                current = next
                 redirects++
                 continue
             }

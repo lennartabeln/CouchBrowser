@@ -97,7 +97,7 @@ object LocalPages {
     box-shadow: 0 0 0 6px rgba(0,0,0,.6), 0 0 18px rgba(255,179,0,.55);
   }
   .tile a.main:focus::after {
-    content: "Hold OK to remove";
+    content: "Hold OK for options";
     position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%);
     padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,.9);
     border: 1px solid #ffb300; color: #fff; font-size: 13px; white-space: nowrap;
@@ -153,7 +153,7 @@ $tiles
 </div>
 
 <footer>
-  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Hold OK</b> on a bookmark tile to remove it &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
+  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Hold OK</b> on a bookmark tile for options &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
   <b>Menu or Search button</b> opens the address bar, bookmarks, protection, A/V sync &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
   <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = fullscreen &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
   In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>

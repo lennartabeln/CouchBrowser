@@ -62,6 +62,37 @@ class BookmarkStore(context: Context) {
         persist()
     }
 
+    fun find(url: String): Bookmark? {
+        val k = key(url)
+        return items.firstOrNull { key(it.url) == k }
+    }
+
+    fun indexOf(url: String): Int {
+        val k = key(url)
+        return items.indexOfFirst { key(it.url) == k }
+    }
+
+    /** Moves a bookmark by [delta] positions (negative = left/up, positive = right/down). */
+    fun move(url: String, delta: Int): Boolean {
+        val index = indexOf(url)
+        if (index < 0) return false
+        val target = (index + delta).coerceIn(0, items.size - 1)
+        if (target == index) return false
+        val item = items.removeAt(index)
+        items.add(target, item)
+        persist()
+        return true
+    }
+
+    fun moveToFront(url: String): Boolean {
+        val index = indexOf(url)
+        if (index <= 0) return false
+        val item = items.removeAt(index)
+        items.add(0, item)
+        persist()
+        return true
+    }
+
     private fun cleanTitle(title: String?, url: String): String {
         val normalized = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         if (normalized.isNotEmpty()) return normalized.take(80)

@@ -117,8 +117,8 @@ class MainActivity : Activity() {
             if (seq != okPressSeq) return@queryBookmarkTarget
             okPressAwaitingLookup = false
             if (!url.isNullOrBlank()) {
-                removeBookmarkByUrl(url)
-                if (!okPressKeyDown) resetOkPress()
+                resetOkPress()
+                showBookmarkMenu(url)
             } else {
                 // Not a bookmark tile: behave like a normal OK activation.
                 resetOkPress()
@@ -144,6 +144,7 @@ class MainActivity : Activity() {
     private var shieldDialog: AlertDialog? = null
     private var avDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
+    private var bookmarkDialog: AlertDialog? = null
     private var updateStatusText: TextView? = null
     private var updateDetailsText: TextView? = null
     private var updateActionButton: TextView? = null
@@ -588,18 +589,21 @@ class MainActivity : Activity() {
     private fun isLocalUrl(url: String): Boolean =
         url.startsWith(HOME_URL) || url.startsWith(BLOCKED_URL) || url.startsWith(ERROR_URL)
 
-    private fun classify(url: String): LocalPage = when {
-        url.startsWith(HOME_URL) -> LocalPage.HOME
-        url.startsWith(BLOCKED_URL) -> LocalPage.BLOCKED
-        url.startsWith(ERROR_URL) -> LocalPage.ERROR
-        else -> {
-            val host = try {
-                Uri.parse(url).host
-            } catch (_: Exception) {
-                null
-            }
-            if (blocker.isBlocked(host)) LocalPage.BLOCKED else LocalPage.NONE
+    private fun classify(url: String): LocalPage {
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            null
         }
+        if (uri != null && uri.host.equals(LOCAL_HOST, ignoreCase = true)) {
+            return when (uri.path) {
+                "/home" -> LocalPage.HOME
+                "/blocked" -> LocalPage.BLOCKED
+                "/error" -> LocalPage.ERROR
+                else -> LocalPage.NONE
+            }
+        }
+        return if (blocker.isBlocked(uri?.host)) LocalPage.BLOCKED else LocalPage.NONE
     }
 
     /**
@@ -627,6 +631,10 @@ class MainActivity : Activity() {
         val host = uri.host
         if (host.isNullOrEmpty()) {
             if (isMainFrame) showErrorPage(uri.toString(), getString(R.string.invalid_url))
+            return true
+        }
+        if (localPage == LocalPage.NONE && host.equals(LOCAL_HOST, ignoreCase = true)) {
+            // Remote pages must never impersonate the app's local home/error pages.
             return true
         }
 
@@ -695,7 +703,9 @@ class MainActivity : Activity() {
         }
         val scheme = uri.scheme?.lowercase()
         val host = uri.host
-        if ((scheme != "http" && scheme != "https") || host.isNullOrEmpty()) {
+        if ((scheme != "http" && scheme != "https") || host.isNullOrEmpty() ||
+            host.equals(LOCAL_HOST, ignoreCase = true)
+        ) {
             showErrorPage(url, getString(R.string.invalid_url))
             return
         }
@@ -772,6 +782,72 @@ class MainActivity : Activity() {
             undoBookmark?.title
         )
         webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
+    }
+
+    private fun showBookmarkMenu(url: String) {
+        val bookmark = bookmarks.find(url) ?: return
+        if (isAnyDialogShowing()) return
+        val index = bookmarks.indexOf(url)
+        val count = bookmarks.all().size
+        val pad = dp(22f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(8f).toInt(), pad, 0)
+        }
+        val info = TextView(this).apply {
+            text = bookmark.title
+            textSize = 16f
+            setTextColor(Color.parseColor("#C3D0DE"))
+            setMaxLines(2)
+            setPadding(0, 0, 0, dp(10f).toInt())
+        }
+        container.addView(info)
+
+        var firstAction: TextView? = null
+        fun addAction(label: String, enabled: Boolean, action: () -> Unit) {
+            val button = makeDialogButton(label)
+            button.isEnabled = enabled
+            button.alpha = if (enabled) 1f else 0.4f
+            button.setOnClickListener {
+                if (!button.isEnabled) return@setOnClickListener
+                bookmarkDialog?.dismiss()
+                action()
+            }
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50f).toInt()
+            ).apply {
+                bottomMargin = dp(8f).toInt()
+            }
+            container.addView(button, params)
+            if (firstAction == null) firstAction = button
+        }
+
+        addAction(getString(R.string.bookmark_menu_open), true) { loadPage(bookmark.url) }
+        addAction(getString(R.string.bookmark_menu_move_left), index > 0) {
+            if (bookmarks.move(url, -1)) loadHome()
+        }
+        addAction(getString(R.string.bookmark_menu_move_right), index < count - 1) {
+            if (bookmarks.move(url, 1)) loadHome()
+        }
+        addAction(getString(R.string.bookmark_menu_move_top), index > 0) {
+            if (bookmarks.moveToFront(url)) loadHome()
+        }
+        addAction(getString(R.string.bookmark_menu_delete), true) { removeBookmarkByUrl(url) }
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.bookmark_menu_title)
+            .setView(container)
+            .setNegativeButton(R.string.shield_close, null)
+            .create()
+        bookmarkDialog = dialog
+        dialog.setOnDismissListener {
+            bookmarkDialog = null
+            syncOverlayVisibility()
+        }
+        dialog.show()
+        syncOverlayVisibility()
+        firstAction?.post { firstAction?.requestFocus() }
     }
 
     private fun removeBookmarkByUrl(url: String) {
@@ -1146,7 +1222,7 @@ class MainActivity : Activity() {
 
     private fun isAnyDialogShowing(): Boolean =
         shieldDialog?.isShowing == true || avDialog?.isShowing == true ||
-            updateDialog?.isShowing == true
+            updateDialog?.isShowing == true || bookmarkDialog?.isShowing == true
 
     private fun fullscreenVideoActive(): Boolean =
         fullscreenView != null || pageFullscreen
@@ -2531,6 +2607,8 @@ class MainActivity : Activity() {
         avDialog = null
         updateDialog?.dismiss()
         updateDialog = null
+        bookmarkDialog?.dismiss()
+        bookmarkDialog = null
         try {
             root.removeView(webView)
             webView.stopLoading()
@@ -2576,6 +2654,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val LOCAL_HOST = "couchbrowser.local"
         private const val HOME_URL = "https://couchbrowser.local/home"
         private const val BLOCKED_URL = "https://couchbrowser.local/blocked"
         private const val ERROR_URL = "https://couchbrowser.local/error"
