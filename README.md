@@ -193,7 +193,7 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 ## Technical notes
 
 - Package `de.couchbrowser.tv`, `compileSdk 36`, `targetSdk 34` (Android 14 / TV 14),
-  `minSdk 23`; AGP 9.5.3 with built-in Kotlin (KGP 2.2.10), Gradle 9.6.0,
+  `minSdk 23`; AGP 9.5.3 with built-in Kotlin (KGP 2.2.10), Gradle 9.7.1,
   `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23),
   `androidx.core:core:1.18.0` (newer versions require compileSdk 37 or minSdk 24).
   Release builds use R8 minification and resource shrinking. Gradle parallel builds,

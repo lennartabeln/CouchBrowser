@@ -59,7 +59,7 @@ android {
     lint {
         // Project policy: targetSdk 34 intentionally targets Android TV 14 / Google TV 14.
         disable += "OldTargetApi"
-        // Gradle wrapper is intentionally pinned to 9.6.0 (the default for AGP 9.5.3).
+        // Gradle wrapper is intentionally pinned to 9.7.1 (supported by AGP 9.5.3).
         disable += "AndroidGradlePluginVersion"
     }
 }
