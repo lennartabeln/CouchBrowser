@@ -28,13 +28,14 @@
     <string name="native_player_no_tracks">No selectable tracks available</string>
     <string name="player_pause">Pause</string>
     <string name="player_play">Play</string>
-    <string name="player_back10">−10s</string>
-    <string name="player_forward10">+10s</string>
     <string name="player_speed">Speed</string>
     <string name="player_audio">Audio</string>
     <string name="player_subtitles">Subs</string>
     <string name="player_close">Close</string>
     <string name="player_speed_title">Playback speed</string>
+    <string name="player_live">LIVE</string>
+    <string name="player_retry">Retry</string>
+    <string name="player_error_message">Playback failed. Check your connection or try again.</string>
     <string name="player_audio_title">Audio / Language</string>
     <string name="player_subtitles_title">Subtitles</string>
     <string name="tip_nav_pointer">Control: Pointer – OK switches to direct</string>

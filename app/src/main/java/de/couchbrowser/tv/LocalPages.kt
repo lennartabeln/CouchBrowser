@@ -179,7 +179,7 @@ $tiles
   <b>Menu or Search button</b> opens the address bar, bookmarks, protection &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
   <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = player &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
   In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>
-  In the built-in player, the D-pad navigates the controls, Left/Right seeks (or moves the focused seekbar), Up/Down opens the controls when hidden, and Back closes the player. The Green button or the toolbar player button opens the built-in player.
+  In the built-in player, the D-pad navigates the controls, Left/Right seeks (or moves the focused seekbar), when controls are hidden Down selects the seekbar and Up opens the controls, Up from the button row reaches the seekbar and Up at the top row or Down on the button row hides the controls again, and Back closes the player. The Green button or the toolbar player button opens the built-in player.
   <div class="stats">Ad &amp; popup blocker: ${if (enabled) "on" else "off"} · $rules filter rules · $blockedRequests requests blocked</div>
 </footer>
 

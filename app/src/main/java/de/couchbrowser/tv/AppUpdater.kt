@@ -255,7 +255,7 @@ class AppUpdater(context: Context) {
     }
 
     companion object {
-        private fun parseSha256Digest(digest: String?): String {
+        internal fun parseSha256Digest(digest: String?): String {
             if (digest == null) return ""
             val value = digest.trim().lowercase()
             if (!value.startsWith("sha256:")) return ""

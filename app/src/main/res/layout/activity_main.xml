@@ -260,8 +260,78 @@
         android:background="#000000"
         android:visibility="gone"
         app:resize_mode="fit"
+        app:show_buffering="never"
         app:shutter_background_color="#000000"
         app:use_controller="false" />
+
+    <ProgressBar
+        android:id="@+id/playerBuffering"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/accent"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/playerErrorPanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/player_controls_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/playerErrorMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:maxWidth="420dp"
+            android:text="@string/player_error_message"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPlayerRetry"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/player_button_bg"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="@string/player_retry"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnPlayerErrorClose"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:background="@drawable/player_button_bg"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="@string/player_close"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/playerControls"
@@ -277,15 +347,40 @@
         android:paddingBottom="16dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/playerTitle"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="18sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/playerTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/playerLiveBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:background="@drawable/player_live_bg"
+                android:fontFamily="sans-serif-medium"
+                android:paddingStart="8dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="3dp"
+                android:text="@string/player_live"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/playerSeekRow"
@@ -299,10 +394,10 @@
                 android:id="@+id/playerTime"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
+                android:layout_marginEnd="12dp"
                 android:fontFamily="sans-serif-medium"
-                android:minWidth="130dp"
-                android:text="0:00 / 0:00"
+                android:minWidth="48dp"
+                android:text="0:00"
                 android:textColor="#E8EAF6"
                 android:textSize="14sp" />
 
@@ -316,6 +411,18 @@
                 android:progressDrawable="@drawable/player_seek_track"
                 android:splitTrack="false"
                 android:thumb="@drawable/player_seek_thumb" />
+
+            <TextView
+                android:id="@+id/playerDuration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="end"
+                android:minWidth="48dp"
+                android:text="0:00"
+                android:textColor="#E8EAF6"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -323,7 +430,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
+            android:gravity="center"
             android:orientation="horizontal">
 
             <Button
@@ -342,37 +449,7 @@
                 android:textColor="#FFFFFF"
                 android:textSize="15sp" />
 
-            <Button
-                android:id="@+id/btnPlayerBack"
-                android:layout_width="wrap_content"
-                android:layout_height="46dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/player_button_bg"
-                android:focusable="true"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/player_back10"
-                android:fontFamily="sans-serif-medium"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp" />
 
-            <Button
-                android:id="@+id/btnPlayerForward"
-                android:layout_width="wrap_content"
-                android:layout_height="46dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/player_button_bg"
-                android:focusable="true"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/player_forward10"
-                android:fontFamily="sans-serif-medium"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnPlayerSpeed"
@@ -422,20 +499,6 @@
                 android:textColor="#FFFFFF"
                 android:textSize="15sp" />
 
-            <Button
-                android:id="@+id/btnPlayerClose"
-                android:layout_width="wrap_content"
-                android:layout_height="46dp"
-                android:background="@drawable/player_button_bg"
-                android:focusable="true"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/player_close"
-                android:fontFamily="sans-serif-medium"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp" />
         </LinearLayout>
     </LinearLayout>
 

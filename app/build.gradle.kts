@@ -79,4 +79,7 @@ dependencies {
     // Transitive dependency of media3; pin a patched version for the Guava
     // CompactHashMap/CompactHashSet deserialization vulnerability.
     implementation("com.google.guava:guava:33.8.0-android")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20261213")
 }

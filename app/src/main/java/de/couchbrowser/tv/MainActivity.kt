@@ -59,6 +59,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -118,15 +119,19 @@ class MainActivity : Activity() {
     private lateinit var playerView: PlayerView
     private lateinit var playerControls: LinearLayout
     private lateinit var playerTitle: TextView
+    private lateinit var playerLiveBadge: TextView
     private lateinit var playerTime: TextView
+    private lateinit var playerDuration: TextView
+    private lateinit var playerSeekRow: LinearLayout
     private lateinit var playerSeek: SeekBar
+    private lateinit var playerBuffering: ProgressBar
+    private lateinit var playerErrorPanel: LinearLayout
+    private lateinit var btnPlayerRetry: Button
+    private lateinit var btnPlayerErrorClose: Button
     private lateinit var btnPlayerPlay: Button
-    private lateinit var btnPlayerBack: Button
-    private lateinit var btnPlayerForward: Button
     private lateinit var btnPlayerSpeed: Button
     private lateinit var btnPlayerAudio: Button
     private lateinit var btnPlayerSubtitles: Button
-    private lateinit var btnPlayerClose: Button
 
     private var player: ExoPlayer? = null
     private var nativePlayerOpening = false
@@ -143,12 +148,13 @@ class MainActivity : Activity() {
     private var nativePageStartMs = 0L
     private var nativeTimeQueryPending = false
     private var nativeLiveSpeedApplied = false
+    private var nativeIsLive = false
+    private var nativePlayerErrorShowing = false
+    private var lastFocusedPlayerButton: Button? = null
     // Set when a pending time query (which pauses the page) was canceled by onPause;
     // BridgeScript no-ops undoTimePause if no playing video was actually paused.
     private var undoTimePauseOnResume = false
     private var activityResumed = false
-
-    private data class CapturedMedia(val url: String, val at: Long)
 
     private lateinit var blocker: AdBlocker
     private lateinit var bookmarks: BookmarkStore
@@ -283,15 +289,19 @@ class MainActivity : Activity() {
         playerView = findViewById(R.id.playerView)
         playerControls = findViewById(R.id.playerControls)
         playerTitle = findViewById(R.id.playerTitle)
+        playerLiveBadge = findViewById(R.id.playerLiveBadge)
         playerTime = findViewById(R.id.playerTime)
+        playerDuration = findViewById(R.id.playerDuration)
+        playerSeekRow = findViewById(R.id.playerSeekRow)
         playerSeek = findViewById(R.id.playerSeek)
+        playerBuffering = findViewById(R.id.playerBuffering)
+        playerErrorPanel = findViewById(R.id.playerErrorPanel)
+        btnPlayerRetry = findViewById(R.id.btnPlayerRetry)
+        btnPlayerErrorClose = findViewById(R.id.btnPlayerErrorClose)
         btnPlayerPlay = findViewById(R.id.btnPlayerPlay)
-        btnPlayerBack = findViewById(R.id.btnPlayerBack)
-        btnPlayerForward = findViewById(R.id.btnPlayerForward)
         btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
         btnPlayerAudio = findViewById(R.id.btnPlayerAudio)
         btnPlayerSubtitles = findViewById(R.id.btnPlayerSubtitles)
-        btnPlayerClose = findViewById(R.id.btnPlayerClose)
         wireNativePlayerControls()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -2033,28 +2043,9 @@ class MainActivity : Activity() {
         if (restore) sendUndoTimePause()
     }
 
-    private fun mediaCandidateScore(url: String): Int {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            return 99
-        }
-        val path = Uri.parse(url).path?.lowercase() ?: ""
-        val name = path.substringAfterLast('/')
-        val ext = path.substringAfterLast('.', "")
-        if (ext == "ts" || ext == "m4s") return 99
-        if (name.startsWith("init") || path.contains("init-") ||
-            path.contains("segment") || path.contains("frag")
-        ) return 50
-        if (ext == "m3u8" || ext == "mpd" || ext == "m3u") {
-            if (name.contains("master") || name.contains("manifest") || path.contains("master")) return 0
-            return 1
-        }
-        if (ext in setOf("mp4", "m4v", "webm", "mkv", "mov", "flv", "avi", "3gp", "ogv")) {
-            return 2
-        }
-        return 3
-    }
+    private fun mediaCandidateScore(url: String): Int = MediaSelection.mediaCandidateScore(url)
 
-    private fun isPlayableMediaUrl(url: String): Boolean = mediaCandidateScore(url) < 50
+    private fun isPlayableMediaUrl(url: String): Boolean = MediaSelection.isPlayableMediaUrl(url)
 
     private fun mediaTitle(url: String): String {
         return try {
@@ -2070,39 +2061,7 @@ class MainActivity : Activity() {
     private fun chooseMediaCandidate(
         jsCandidates: List<String>,
         captured: List<CapturedMedia>
-    ): String? {
-        val jsPlayable = jsCandidates.filter { isPlayableMediaUrl(it) }
-        val ordered = captured.asReversed()
-        val playable = ordered.filter { isPlayableMediaUrl(it.url) }
-        val manifests = playable.filter { mediaCandidateScore(it.url) <= 1 }
-        val newestPlayableAt = playable.maxOfOrNull { it.at } ?: 0L
-        val newestManifestAt = manifests.maxOfOrNull { it.at } ?: 0L
-        val manifestsStale = manifests.isNotEmpty() &&
-            newestPlayableAt - newestManifestAt > 5000L
-        val filtered = if (manifests.isNotEmpty() && !manifestsStale) {
-            val recentManifestUrls = manifests
-                .filter { newestManifestAt - it.at <= 5000L }
-                .map { it.url }
-                .toHashSet()
-            playable.filter {
-                mediaCandidateScore(it.url) > 1 || recentManifestUrls.contains(it.url)
-            }
-        } else if (manifestsStale) {
-            playable.filter { mediaCandidateScore(it.url) > 1 }
-        } else {
-            playable
-        }
-        // Rank direct JS candidates and captured stream URLs together so an
-        // unrelated preview/video in the top document cannot outrank the
-        // iframe's captured manifest just because it came from JS.
-        val combined = ArrayList<String>(jsPlayable.size + filtered.size)
-        combined.addAll(jsPlayable)
-        for (entry in filtered) combined.add(entry.url)
-        if (combined.isEmpty()) {
-            return playable.firstOrNull()?.url
-        }
-        return combined.minByOrNull { mediaCandidateScore(it) }
-    }
+    ): String? = MediaSelection.chooseMediaCandidate(jsCandidates, captured)
 
     private fun openNativePlayer() {
         if (player != null || nativePlayerOpening) return
@@ -2191,21 +2150,24 @@ class MainActivity : Activity() {
     }
 
     private fun playerButtons(): List<Button> = listOf(
-        btnPlayerPlay, btnPlayerBack, btnPlayerForward, btnPlayerSpeed,
-        btnPlayerAudio, btnPlayerSubtitles, btnPlayerClose
+        btnPlayerPlay, btnPlayerSpeed, btnPlayerAudio, btnPlayerSubtitles
     )
 
     private fun wireNativePlayerControls() {
         btnPlayerPlay.setOnClickListener { toggleNativePlayback() }
-        btnPlayerBack.setOnClickListener { nativeSeekDirectional(-1, 10000L, false) }
-        btnPlayerForward.setOnClickListener { nativeSeekDirectional(1, 10000L, false) }
         btnPlayerSpeed.setOnClickListener { showSpeedDialog() }
         btnPlayerAudio.setOnClickListener { showTrackDialog(C.TRACK_TYPE_AUDIO) }
         btnPlayerSubtitles.setOnClickListener { showTrackDialog(C.TRACK_TYPE_TEXT) }
-        btnPlayerClose.setOnClickListener { closeNativePlayer() }
+        btnPlayerRetry.setOnClickListener { retryNativePlayback() }
+        btnPlayerErrorClose.setOnClickListener {
+            closeNativePlayer(syncTime = false, restorePagePlayback = true)
+        }
         for (button in playerButtons()) {
             button.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus && player != null) resetPlayerControlsTimer()
+                if (hasFocus) {
+                    lastFocusedPlayerButton = button
+                    if (player != null) resetPlayerControlsTimer()
+                }
             }
         }
         playerSeek.setOnFocusChangeListener { _, hasFocus ->
@@ -2214,6 +2176,7 @@ class MainActivity : Activity() {
         playerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
+                if (nativeIsLive) return
                 val exo = player ?: return
                 val duration = exo.duration
                 if (duration > 0) {
@@ -2266,8 +2229,34 @@ class MainActivity : Activity() {
                 playerSeek.progress = 0
             }
         }
-        val durationText = if (dur > 0L) formatPlayerTime(dur) else "--:--"
-        playerTime.text = formatPlayerTime(pos) + " / " + durationText
+        playerTime.text = formatPlayerTime(pos)
+        playerDuration.text = if (dur > 0L) formatPlayerTime(dur) else "--:--"
+    }
+
+    private fun visibleEnabledPlayerButtons(): List<Button> =
+        playerButtons().filter { it.visibility == View.VISIBLE && it.isEnabled }
+
+    private fun focusPlayerButton(preferred: Button? = null): Boolean {
+        val visible = visibleEnabledPlayerButtons()
+        val target = (preferred ?: lastFocusedPlayerButton)
+            ?.takeIf { candidate -> visible.any { it === candidate } }
+            ?: visible.firstOrNull()
+        return target?.requestFocus() == true
+    }
+
+    private fun hasSeekControls(): Boolean =
+        playerSeekRow.visibility == View.VISIBLE &&
+            playerSeek.visibility == View.VISIBLE &&
+            playerSeek.isEnabled
+
+    private fun hidePlayerControls() {
+        if (player == null) return
+        playerControls.removeCallbacks(playerControlsHideRunnable)
+        val focused = currentFocus
+        if (focused === playerSeek || playerButtons().any { it === focused }) {
+            try { focused?.clearFocus() } catch (_: Exception) {}
+        }
+        playerControls.visibility = View.GONE
     }
 
     private val playerControlsHideRunnable = object : Runnable {
@@ -2277,12 +2266,12 @@ class MainActivity : Activity() {
                 playerControls.postDelayed(this, 1000)
                 return
             }
-            playerControls.visibility = View.GONE
+            hidePlayerControls()
         }
     }
 
     private fun resetPlayerControlsTimer() {
-        if (player == null) return
+        if (player == null || nativePlayerErrorShowing) return
         playerControls.removeCallbacks(playerControlsHideRunnable)
         if (playerTrackDialog?.isShowing != true) {
             playerControls.postDelayed(playerControlsHideRunnable, 5000)
@@ -2290,19 +2279,26 @@ class MainActivity : Activity() {
     }
 
     private fun showPlayerControls(focusPlay: Boolean) {
-        if (player == null) return
+        if (player == null || nativePlayerErrorShowing) return
         playerControls.visibility = View.VISIBLE
         playerControls.bringToFront()
         val focused = currentFocus
-        if (focusPlay || (playerButtons().none { it === focused } && playerSeek !== focused)) {
-            btnPlayerPlay.requestFocus()
+        val visible = visibleEnabledPlayerButtons()
+        val focusedControl = visible.any { it === focused } ||
+            (hasSeekControls() && focused === playerSeek)
+        if (focusPlay || !focusedControl) {
+            focusPlayerButton(if (focusPlay) btnPlayerPlay else null)
         }
         updateNativePlayerProgress()
         resetPlayerControlsTimer()
     }
 
     private fun showPlayerSeekControls() {
-        if (player == null) return
+        if (player == null || nativePlayerErrorShowing) return
+        if (!hasSeekControls()) {
+            showPlayerControls(false)
+            return
+        }
         playerControls.visibility = View.VISIBLE
         playerControls.bringToFront()
         playerSeek.requestFocus()
@@ -2310,21 +2306,123 @@ class MainActivity : Activity() {
         resetPlayerControlsTimer()
     }
 
+    private fun setPlayerButtonVisual(
+        button: Button,
+        iconRes: Int,
+        label: String,
+        contentDesc: String
+    ) {
+        val size = dp(22f).toInt()
+        val icon = getDrawable(iconRes)?.mutate()
+        if (icon != null) {
+            icon.setTint(Color.WHITE)
+            icon.setBounds(0, 0, size, size)
+        }
+        button.setCompoundDrawablesRelative(icon, null, null, null)
+        button.compoundDrawablePadding = if (label.isNotEmpty()) dp(6f).toInt() else 0
+        button.text = label
+        button.contentDescription = contentDesc
+        button.gravity = android.view.Gravity.CENTER
+    }
+
+    private fun selectedTrackBadge(type: Int): String {
+        val exo = player ?: return if (type == C.TRACK_TYPE_TEXT) "OFF" else "AUTO"
+        if (type == C.TRACK_TYPE_TEXT &&
+            exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        ) {
+            return "OFF"
+        }
+        val tracks = exo.currentTracks
+        for (group in tracks.groups) {
+            if (group.type != type) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val format = group.getTrackFormat(i)
+                val lang = format.language?.trim()?.lowercase()
+                if (!lang.isNullOrBlank() && lang != "und") return lang.uppercase().take(3)
+                val label = format.label?.trim()
+                if (!label.isNullOrBlank()) return label.uppercase().take(3)
+                return if (type == C.TRACK_TYPE_TEXT) "ON" else "AUDIO"
+            }
+        }
+        return if (type == C.TRACK_TYPE_TEXT) "OFF" else "AUTO"
+    }
+
     private fun updateNativePlayerButtons() {
         val exo = player ?: return
-        btnPlayerPlay.text = getString(if (exo.playWhenReady) R.string.player_pause else R.string.player_play)
+        if (exo.playWhenReady) {
+            setPlayerButtonVisual(
+                btnPlayerPlay, R.drawable.ic_player_pause, "",
+                getString(R.string.player_pause)
+            )
+        } else {
+            setPlayerButtonVisual(
+                btnPlayerPlay, R.drawable.ic_player_play, "",
+                getString(R.string.player_play)
+            )
+        }
         val speed = exo.playbackParameters.speed
         val speedLabel = if (kotlin.math.abs(speed - Math.round(speed)) < 0.01f) {
             "${speed.toInt()}×"
         } else {
             "${speed}×"
         }
-        btnPlayerSpeed.text = getString(R.string.player_speed) + " " + speedLabel
+        setPlayerButtonVisual(
+            btnPlayerSpeed, R.drawable.ic_player_speed, speedLabel,
+            getString(R.string.player_speed) + " " + speedLabel
+        )
+        val audioBadge = selectedTrackBadge(C.TRACK_TYPE_AUDIO)
+        setPlayerButtonVisual(
+            btnPlayerAudio, R.drawable.ic_player_language, audioBadge,
+            getString(R.string.player_audio_title) + ": " + audioBadge
+        )
+        val subtitleBadge = selectedTrackBadge(C.TRACK_TYPE_TEXT)
+        setPlayerButtonVisual(
+            btnPlayerSubtitles, R.drawable.ic_player_subtitles, subtitleBadge,
+            getString(R.string.player_subtitles_title) + ": " + subtitleBadge
+        )
         val tracks = currentTracks
-        if (tracks != null) {
-            btnPlayerAudio.isEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
-            btnPlayerSubtitles.isEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+        val hasAudioTracks = tracks?.groups?.any { it.type == C.TRACK_TYPE_AUDIO } == true
+        val hasTextTracks = tracks?.groups?.any { it.type == C.TRACK_TYPE_TEXT } == true
+        btnPlayerAudio.isEnabled = hasAudioTracks
+        btnPlayerSubtitles.isEnabled = hasTextTracks
+        btnPlayerAudio.alpha = if (hasAudioTracks) 1f else DISABLED_CONTROL_ALPHA
+        btnPlayerSubtitles.alpha = if (hasTextTracks) 1f else DISABLED_CONTROL_ALPHA
+    }
+
+    private fun applyLiveUi() {
+        playerLiveBadge.visibility = if (nativeIsLive) View.VISIBLE else View.GONE
+        playerSeekRow.visibility = if (nativeIsLive) View.GONE else View.VISIBLE
+        if (playerControls.visibility == View.VISIBLE && currentFocus === playerSeek) {
+            focusPlayerButton()
         }
+    }
+
+    private fun showNativePlayerError() {
+        if (player == null) return
+        nativePlayerErrorShowing = true
+        playerBuffering.visibility = View.GONE
+        playerControls.removeCallbacks(playerControlsHideRunnable)
+        playerControls.visibility = View.GONE
+        playerErrorPanel.visibility = View.VISIBLE
+        playerErrorPanel.bringToFront()
+        btnPlayerRetry.requestFocus()
+    }
+
+    private fun retryNativePlayback() {
+        val exo = player ?: return
+        nativePlayerErrorShowing = false
+        playerErrorPanel.visibility = View.GONE
+        playerBuffering.visibility = View.VISIBLE
+        try {
+            exo.prepare()
+            exo.playWhenReady = true
+        } catch (_: Exception) {
+            showNativePlayerError()
+            return
+        }
+        updateNativePlayerButtons()
+        showPlayerControls(false)
     }
 
     private fun savedPlayerSpeed(): Float {
@@ -2339,16 +2437,20 @@ class MainActivity : Activity() {
             .edit().putFloat(KEY_PLAYER_SPEED, speed).apply()
     }
 
-    // Livestreams must start at normal speed instead of inheriting the saved VOD
-    // speed preference. Keep the saved preference untouched for the next video.
-    private fun enforceLivePlaybackSpeed(exo: ExoPlayer) {
-        if (player !== exo || nativeLiveSpeedApplied) return
+    // Livestreams start at normal speed instead of inheriting the saved VOD speed
+    // preference, and show a reduced live UI without seeking controls.
+    private fun refreshLiveState(exo: ExoPlayer) {
+        if (player !== exo) return
         val live = try {
             exo.isCurrentMediaItemLive
         } catch (_: Exception) {
             false
         }
-        if (!live) return
+        if (live != nativeIsLive) {
+            nativeIsLive = live
+            applyLiveUi()
+        }
+        if (!live || nativeLiveSpeedApplied) return
         nativeLiveSpeedApplied = true
         if (kotlin.math.abs(exo.playbackParameters.speed - 1f) > 0.001f) {
             exo.setPlaybackSpeed(1f)
@@ -2434,6 +2536,7 @@ class MainActivity : Activity() {
                         )
                     }
                     exoNow.trackSelectionParameters = builder.build()
+                    updateNativePlayerButtons()
                 }
                 d.dismiss()
             }
@@ -2473,11 +2576,21 @@ class MainActivity : Activity() {
                 .setDefaultRequestProperties(headers)
                 .setAllowCrossProtocolRedirects(true)
             val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-            val exo = ExoPlayer.Builder(this, mediaSourceFactory).build()
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+            val exo = ExoPlayer.Builder(this, mediaSourceFactory)
+                .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
             exo.setPlaybackSpeed(savedPlayerSpeed())
             player = exo
             currentTracks = null
             nativeLiveSpeedApplied = false
+            nativeIsLive = false
+            nativePlayerErrorShowing = false
+            lastFocusedPlayerButton = null
             lastNativeSeekAt = 0L
             lastNativeSeekDir = 0
             nativeSeekStreak = 0
@@ -2486,30 +2599,39 @@ class MainActivity : Activity() {
             playerTitle.text = title
             playerControls.visibility = View.VISIBLE
             playerView.visibility = View.VISIBLE
+            playerBuffering.visibility = View.VISIBLE
+            playerErrorPanel.visibility = View.GONE
             playerView.bringToFront()
+            playerBuffering.bringToFront()
+            playerErrorPanel.bringToFront()
             playerControls.bringToFront()
+            applyLiveUi()
             cursorView.visibility = View.GONE
             applyImmersiveMode()
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (player === exo) {
-                        toast(getString(R.string.native_player_error))
-                        closeNativePlayer(syncTime = false, restorePagePlayback = true)
-                    }
+                    if (player === exo) showNativePlayerError()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    enforceLivePlaybackSpeed(exo)
+                    if (player !== exo) return
+                    refreshLiveState(exo)
+                    playerBuffering.visibility =
+                        if (playbackState == Player.STATE_BUFFERING && !nativePlayerErrorShowing) {
+                            View.VISIBLE
+                        } else {
+                            View.GONE
+                        }
                     updateNativePlayerButtons()
                     updateNativePlayerProgress()
-                    if (playbackState == Player.STATE_ENDED && player === exo) {
+                    if (playbackState == Player.STATE_ENDED) {
                         closeNativePlayer()
                     }
                 }
                 override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                    enforceLivePlaybackSpeed(exo)
+                    refreshLiveState(exo)
                 }
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    enforceLivePlaybackSpeed(exo)
+                    refreshLiveState(exo)
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     updateNativePlayerButtons()
@@ -2518,8 +2640,9 @@ class MainActivity : Activity() {
                     updateNativePlayerButtons()
                 }
                 override fun onTracksChanged(tracks: Tracks) {
+                    if (player !== exo) return
                     currentTracks = tracks
-                    enforceLivePlaybackSpeed(exo)
+                    refreshLiveState(exo)
                     updateNativePlayerButtons()
                     updateNativePlayerProgress()
                 }
@@ -2566,6 +2689,9 @@ class MainActivity : Activity() {
         nativePlayerOpening = false
         nativeTimeQueryPending = false
         nativeLiveSpeedApplied = false
+        nativeIsLive = false
+        nativePlayerErrorShowing = false
+        lastFocusedPlayerButton = null
         currentTracks = null
         try {
             playerTrackDialog?.dismiss()
@@ -2576,13 +2702,18 @@ class MainActivity : Activity() {
             mainHandler.removeCallbacks(playerProgressRunnable)
             playerSeekTracking = false
             playerSeek.progress = 0
-            playerTime.text = "0:00 / 0:00"
+            playerTime.text = "0:00"
+            playerDuration.text = "0:00"
             exo?.release()
         } catch (_: Exception) {}
         try {
             playerView.player = null
         } catch (_: Exception) {}
         playerView.visibility = View.GONE
+        playerBuffering.visibility = View.GONE
+        playerErrorPanel.visibility = View.GONE
+        playerLiveBadge.visibility = View.GONE
+        playerSeekRow.visibility = View.VISIBLE
         playerControls.visibility = View.GONE
         try {
             if (activityResumed) {
@@ -2618,6 +2749,7 @@ class MainActivity : Activity() {
     }
 
     private fun nativeSeekDirectional(direction: Int, baseMs: Long, repeat: Boolean) {
+        if (nativeIsLive) return
         val now = SystemClock.elapsedRealtime()
         val windowMs = if (repeat) 1000L else 700L
         if (direction == lastNativeSeekDir && now - lastNativeSeekAt <= windowMs) {
@@ -2634,6 +2766,7 @@ class MainActivity : Activity() {
     }
 
     private fun nativeSeekBy(deltaMs: Long) {
+        if (nativeIsLive) return
         val exo = player ?: return
         val duration = exo.duration
         val target = exo.currentPosition + deltaMs
@@ -2645,15 +2778,56 @@ class MainActivity : Activity() {
     private fun handleNativePlayerKey(event: KeyEvent): Boolean {
         if (player == null) return false
         val down = event.action == KeyEvent.ACTION_DOWN
+        val primaryOk = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_A
         when (event.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
-                if (down && event.repeatCount == 0) closeNativePlayer()
+                if (down && event.repeatCount == 0) {
+                    if (nativePlayerErrorShowing) {
+                        closeNativePlayer(syncTime = false, restorePagePlayback = true)
+                    } else {
+                        closeNativePlayer()
+                    }
+                }
                 return true
             }
             KeyEvent.KEYCODE_PROG_GREEN -> {
-                if (down && event.repeatCount == 0) closeNativePlayer()
+                if (down && event.repeatCount == 0) {
+                    if (nativePlayerErrorShowing) {
+                        closeNativePlayer(syncTime = false, restorePagePlayback = true)
+                    } else {
+                        closeNativePlayer()
+                    }
+                }
                 return true
             }
+        }
+        if (nativePlayerErrorShowing) {
+            when {
+                event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (down && event.repeatCount == 0) {
+                        if (currentFocus === btnPlayerErrorClose) btnPlayerRetry.requestFocus()
+                        else btnPlayerErrorClose.requestFocus()
+                    }
+                    return true
+                }
+                primaryOk -> {
+                    if (down && event.repeatCount == 0) {
+                        if (currentFocus === btnPlayerErrorClose) {
+                            closeNativePlayer(syncTime = false, restorePagePlayback = true)
+                        } else {
+                            retryNativePlayback()
+                        }
+                    }
+                    return true
+                }
+                else -> return true
+            }
+        }
+        when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
                 if (down && event.repeatCount == 0) toggleNativePlayback()
                 return true
@@ -2668,23 +2842,32 @@ class MainActivity : Activity() {
             }
             KeyEvent.KEYCODE_MEDIA_REWIND -> {
                 if (down) {
-                    nativeSeekDirectional(-1, 10000L, event.repeatCount > 0)
-                    showPlayerSeekControls()
+                    if (nativeIsLive) {
+                        showPlayerControls(false)
+                    } else {
+                        nativeSeekDirectional(-1, 10000L, event.repeatCount > 0)
+                        showPlayerSeekControls()
+                    }
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                 if (down) {
-                    nativeSeekDirectional(1, 10000L, event.repeatCount > 0)
-                    showPlayerSeekControls()
+                    if (nativeIsLive) {
+                        showPlayerControls(false)
+                    } else {
+                        nativeSeekDirectional(1, 10000L, event.repeatCount > 0)
+                        showPlayerSeekControls()
+                    }
                 }
                 return true
             }
         }
-        val enabledButtons = playerButtons().filter { it.isEnabled }
+        val enabledButtons = visibleEnabledPlayerButtons()
         val controlsVisible = playerControls.visibility == View.VISIBLE
-        val seekFocused = controlsVisible && currentFocus === playerSeek
-        val controlsFocused = seekFocused || (controlsVisible && enabledButtons.any { it === currentFocus })
+        val seekFocused = controlsVisible && currentFocus === playerSeek && hasSeekControls()
+        val controlsFocused = controlsVisible &&
+            (seekFocused || enabledButtons.any { it === currentFocus })
         if (seekFocused) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -2695,7 +2878,14 @@ class MainActivity : Activity() {
                     if (down) nativeSeekDirectional(1, 5000L, event.repeatCount > 0)
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> return true
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (down && event.repeatCount == 0) hidePlayerControls()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down && event.repeatCount == 0) focusPlayerButton()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> return true
             }
@@ -2704,29 +2894,56 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (down) {
                         val idx = enabledButtons.indexOfFirst { it === currentFocus }
-                        val next = (idx - 1 + enabledButtons.size) % enabledButtons.size
-                        enabledButtons[next].requestFocus()
+                        if (idx >= 0 && enabledButtons.isNotEmpty()) {
+                            val next = (idx - 1 + enabledButtons.size) % enabledButtons.size
+                            enabledButtons[next].requestFocus()
+                        }
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (down) {
                         val idx = enabledButtons.indexOfFirst { it === currentFocus }
-                        val next = (idx + 1) % enabledButtons.size
-                        enabledButtons[next].requestFocus()
+                        if (idx >= 0 && enabledButtons.isNotEmpty()) {
+                            val next = (idx + 1) % enabledButtons.size
+                            enabledButtons[next].requestFocus()
+                        }
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> return true
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (down && event.repeatCount == 0) {
+                        if (hasSeekControls()) playerSeek.requestFocus()
+                        else hidePlayerControls()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down && event.repeatCount == 0) hidePlayerControls()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> return false
             }
         } else if (controlsVisible) {
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
-                event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || event.keyCode == KeyEvent.KEYCODE_BUTTON_A
-            ) {
-                if (down && event.repeatCount == 0) showPlayerControls(true)
-                return true
+            when {
+                event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down && event.repeatCount == 0) {
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !hasSeekControls()) {
+                            hidePlayerControls()
+                        } else if (hasSeekControls()) {
+                            playerSeek.requestFocus()
+                        } else {
+                            focusPlayerButton()
+                        }
+                    }
+                    return true
+                }
+                primaryOk -> {
+                    if (down && event.repeatCount == 0) showPlayerControls(true)
+                    return true
+                }
             }
         } else {
             when (event.keyCode) {
@@ -2738,20 +2955,32 @@ class MainActivity : Activity() {
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (down) {
-                        nativeSeekDirectional(-1, 5000L, event.repeatCount > 0)
-                        showPlayerSeekControls()
+                        if (nativeIsLive) {
+                            showPlayerControls(false)
+                        } else {
+                            nativeSeekDirectional(-1, 5000L, event.repeatCount > 0)
+                            showPlayerSeekControls()
+                        }
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (down) {
-                        nativeSeekDirectional(1, 5000L, event.repeatCount > 0)
-                        showPlayerSeekControls()
+                        if (nativeIsLive) {
+                            showPlayerControls(false)
+                        } else {
+                            nativeSeekDirectional(1, 5000L, event.repeatCount > 0)
+                            showPlayerSeekControls()
+                        }
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                KeyEvent.KEYCODE_DPAD_UP -> {
                     if (down && event.repeatCount == 0) showPlayerControls(true)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down && event.repeatCount == 0) showPlayerSeekControls()
                     return true
                 }
             }
@@ -3377,39 +3606,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private data class PageVideoState(val t: Double, val paused: Boolean)
-
     private fun isPageVideoReady(state: PageVideoState?): Boolean =
-        state != null && state.t > 0.1
+        MediaSelection.isPageVideoReady(state)
 
-    private fun parsePageVideoState(raw: String?): PageVideoState? {
-        return try {
-            var text = raw ?: "[]"
-            val parsed = JSONTokener(text).nextValue()
-            if (parsed is String) text = parsed
-            val arr = JSONArray(text)
-            var best: PageVideoState? = null
-            var bestScore = -1.0
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val t = obj.optDouble("t", -1.0)
-                if (!t.isFinite() || t < 0.0) continue
-                val visible = obj.optBoolean("visible", false)
-                val paused = obj.optBoolean("paused", true)
-                val area = obj.optDouble("area", 0.0).let { if (it.isFinite() && it > 0.0) it else 1.0 }
-                var score = area
-                if (visible) score *= 2.0
-                if (!paused) score *= 1.5
-                if (score > bestScore) {
-                    bestScore = score
-                    best = PageVideoState(t, paused)
-                }
-            }
-            best
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun parsePageVideoState(raw: String?): PageVideoState? =
+        MediaSelection.parsePageVideoState(raw)
 
     private fun checkPageVideoState(onResult: (PageVideoState?) -> Unit) {
         val reqId = "v" + System.currentTimeMillis()
@@ -3928,6 +4129,7 @@ class MainActivity : Activity() {
         private const val KEY_LAST_PAGE_SCROLL = "last_page_scroll"
 
         private const val CURSOR_IDLE_HIDE_MS = 2500L
+        private const val DISABLED_CONTROL_ALPHA = 0.35f
         private const val BOOKMARK_LONG_PRESS_MS = 450L
         private const val UNDO_TIMEOUT_MS = 7000L
         private const val SCROLL_MARKER = "__tvScroll:"

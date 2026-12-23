@@ -24,13 +24,18 @@ links. Only open websites for which you have permission to use them.
     a large iframe/video opens the **built-in player**: if playback has not started yet,
     Play is tapped first and the native player opens as soon as the stream starts.
   - **Built-in player**: a Media3/ExoPlayer overlay plays captured HLS/DASH/progressive
-    streams with its own controls (Pause/Play, −10s/+10s, Seekbar, Speed, Audio/Language,
-    Subtitles, Close). The last chosen speed is kept for the next video; livestreams start
-    automatically at 1× speed. Playback position
-    and play/pause state are transferred between the page/iframe and the native player in
-    both directions (including nested iframes); canceled or failed opens restore the page
-    player. When controls are hidden, Left/Right seek with growing steps on repeated
-    presses/holds and Up/Down open the menu; on the focused seekbar only Left/Right seek.
+    streams with its own controls (Pause/Play, Seekbar with current time left and total
+    time right, Speed, Audio/Language, Subtitles). The last chosen speed
+    is kept for the next video; livestreams start automatically at 1× speed and show a LIVE
+    badge with seeking controls hidden. A buffering indicator and a retry/close panel cover
+    loading and network errors, and audio focus / becoming-noisy events are handled. Playback
+    position and play/pause state are transferred between the page/iframe and the native
+    player in both directions (including nested iframes); canceled or failed opens restore
+    the page player. When controls are hidden, Left/Right seek with growing steps on repeated
+    presses/holds, Down selects the seekbar and Up opens the controls. Up from the button
+    row reaches the seekbar, Down returns to the buttons, and Up from the top row or Down
+    from the bottom button row hides the controls again; on the focused seekbar only
+    Left/Right seek.
   - **Remote control color buttons**: Red = open/close toolbar, Green = built-in player
     on/off, Yellow = reload (F5), Blue = direct/pointer mode.
   - **Pointer mode**: toggle via the toolbar or the blue color button; the D-pad moves a
@@ -192,7 +197,10 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   `androidx.core:core:1.18.0` pinned explicitly (newer versions require compileSdk 37
   or minSdk 24) and `com.google.guava:guava:33.8.0-android` for the Media3 transitive
   dependency. Release builds use R8 minification and resource shrinking. Gradle parallel builds,
-  build cache, and configuration cache are enabled in `gradle.properties`.
+  build cache, and configuration cache are enabled in `gradle.properties`. CI runs Kotlin
+  unit tests (stream selection, page state, update verification), lint, debug build and Node
+  navigation tests (`npm ci && npm run test:nav` with jsdom); Dependabot covers Gradle,
+  npm and GitHub Actions with ignores for TV-14/minSdk-23-incompatible versions.
 - The local pages (home, blocked, error) are loaded via `loadDataWithBaseURL`. Their
   buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` – there is no
   `addJavascriptInterface` bridge.
@@ -249,10 +257,11 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   still be controlled in pointer mode (blue button). DRM-protected content depends on the
   device's WebView/codec support. There are no tabs, no voice control, no file upload,
   and no incognito mode.
-- Build and lint (0 errors, 0 warnings) as well as test runs on an Android TV device were
-  verified: loading pages, direct and pointer control, built-in player and controls,
+- Build, unit/navigation tests and lint (0 errors, 0 warnings) as well as test runs on an
+  Android TV device were verified: loading pages, direct and pointer control, built-in
+  player and controls (live UI, buffering/retry, vertical seekbar focus and Up-hide),
   timestamp transfer in both directions, speed retention, menu/list scrolling and scoped
   navigation, bookmark submenu, D-pad reorder mode, delete/undo, last-page and scroll
   restore, pointer auto-hide, idle "Copy Embed" hiding only for playing video (including
-  cross-frame), SHA-256 updater flow, color buttons, and address editing. Other sites, devices, and emulators
-  were not tested individually.
+  cross-frame), SHA-256 updater flow, color buttons, and address editing. Other sites,
+  devices, and emulators were not tested individually.
