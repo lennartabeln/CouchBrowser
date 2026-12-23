@@ -3609,7 +3609,7 @@ class MainActivity : Activity() {
             .putString(KEY_NAV_MODE, navMode.name)
             .apply()
         updateNavButton()
-        hideToolbar()
+        refreshToolbarTooltip()
         // Release old frame focus in page fullscreen so the mode switch
         // does not start with leftover focus from pointer mode.
         if (pageFullscreen) sendBridgeCommand("resetFocus")
