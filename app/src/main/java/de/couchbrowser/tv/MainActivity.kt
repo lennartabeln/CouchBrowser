@@ -65,6 +65,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -141,6 +142,7 @@ class MainActivity : Activity() {
     private var nativePageWasPlaying = false
     private var nativePageStartMs = 0L
     private var nativeTimeQueryPending = false
+    private var nativeLiveSpeedApplied = false
     // Set when a pending time query (which pauses the page) was canceled by onPause;
     // BridgeScript no-ops undoTimePause if no playing video was actually paused.
     private var undoTimePauseOnResume = false
@@ -2337,6 +2339,23 @@ class MainActivity : Activity() {
             .edit().putFloat(KEY_PLAYER_SPEED, speed).apply()
     }
 
+    // Livestreams must start at normal speed instead of inheriting the saved VOD
+    // speed preference. Keep the saved preference untouched for the next video.
+    private fun enforceLivePlaybackSpeed(exo: ExoPlayer) {
+        if (player !== exo || nativeLiveSpeedApplied) return
+        val live = try {
+            exo.isCurrentMediaItemLive
+        } catch (_: Exception) {
+            false
+        }
+        if (!live) return
+        nativeLiveSpeedApplied = true
+        if (kotlin.math.abs(exo.playbackParameters.speed - 1f) > 0.001f) {
+            exo.setPlaybackSpeed(1f)
+            updateNativePlayerButtons()
+        }
+    }
+
     private fun showSpeedDialog() {
         val exo = player ?: return
         val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -2458,6 +2477,7 @@ class MainActivity : Activity() {
             exo.setPlaybackSpeed(savedPlayerSpeed())
             player = exo
             currentTracks = null
+            nativeLiveSpeedApplied = false
             lastNativeSeekAt = 0L
             lastNativeSeekDir = 0
             nativeSeekStreak = 0
@@ -2478,11 +2498,18 @@ class MainActivity : Activity() {
                     }
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    enforceLivePlaybackSpeed(exo)
                     updateNativePlayerButtons()
                     updateNativePlayerProgress()
                     if (playbackState == Player.STATE_ENDED && player === exo) {
                         closeNativePlayer()
                     }
+                }
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    enforceLivePlaybackSpeed(exo)
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    enforceLivePlaybackSpeed(exo)
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     updateNativePlayerButtons()
@@ -2492,6 +2519,7 @@ class MainActivity : Activity() {
                 }
                 override fun onTracksChanged(tracks: Tracks) {
                     currentTracks = tracks
+                    enforceLivePlaybackSpeed(exo)
                     updateNativePlayerButtons()
                     updateNativePlayerProgress()
                 }
@@ -2537,6 +2565,7 @@ class MainActivity : Activity() {
         nativeAutoOpenGeneration++
         nativePlayerOpening = false
         nativeTimeQueryPending = false
+        nativeLiveSpeedApplied = false
         currentTracks = null
         try {
             playerTrackDialog?.dismiss()

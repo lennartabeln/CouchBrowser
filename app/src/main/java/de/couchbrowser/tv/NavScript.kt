@@ -277,7 +277,9 @@ internal object NavScript {
         if (!isNaN(op) && op < 0.05) return true;
       }
       if (node.inert) return true;
-      if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return true;
+      // Note: aria-hidden is intentionally not treated as hidden for ancestors.
+      // Several sites leave aria-hidden="true" on visually open menus/dropdowns,
+      // so rejecting those ancestors makes visible menu entries unreachable.
     } catch (e) {}
     return false;
   }
@@ -2092,7 +2094,11 @@ internal object NavScript {
       for (var hi = 0; hi < list.length; hi++) {
         var hc = list[hi];
         if (hc.el === current) continue;
-        if (headerOf(hc.el)) continue;
+        // Skip header items in the same vertical band (side-by-side nav),
+        // but keep vertically separate header overlays such as open dropdown
+        // menus reachable with Down.
+        if (headerOf(hc.el) && hc.r &&
+            overlapLen(curRect.top, curRect.bottom, hc.r.top, hc.r.bottom) > 2) continue;
         if (isBlockedPopupCandidate(hc.el) || hasFixedAncestor(hc.el)) continue;
         content.push(hc);
       }

@@ -25,7 +25,8 @@ links. Only open websites for which you have permission to use them.
     Play is tapped first and the native player opens as soon as the stream starts.
   - **Built-in player**: a Media3/ExoPlayer overlay plays captured HLS/DASH/progressive
     streams with its own controls (Pause/Play, −10s/+10s, Seekbar, Speed, Audio/Language,
-    Subtitles, Close). The last chosen speed is kept for the next video. Playback position
+    Subtitles, Close). The last chosen speed is kept for the next video; livestreams start
+    automatically at 1× speed. Playback position
     and play/pause state are transferred between the page/iframe and the native player in
     both directions (including nested iframes); canceled or failed opens restore the page
     player. When controls are hidden, Left/Right seek with growing steps on repeated
