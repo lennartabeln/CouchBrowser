@@ -176,10 +176,10 @@ $tiles
 
 <footer>
   <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Hold OK</b> on a bookmark tile for options &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
-  <b>Menu or Search button</b> opens the address bar, bookmarks, protection, A/V sync &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
-  <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = fullscreen &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
+  <b>Menu or Search button</b> opens the address bar, bookmarks, protection &amp; the switch between direct and pointer control; focused buttons show a tooltip below the toolbar.<br>
+  <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = player &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
   In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>
-  In a player's page fullscreen, Blue toggles the pointer. In direct mode, the D-pad moves through the player controls like Tab; in open menus, Up/Down scrolls, Left/Right switches categories, OK selects and Back closes the menu.
+  In the built-in player, the D-pad navigates the controls, Left/Right seeks (or moves the focused seekbar), Up/Down opens the controls when hidden, and Back closes the player. The Green button or the toolbar player button opens the built-in player.
   <div class="stats">Ad &amp; popup blocker: ${if (enabled) "on" else "off"} · $rules filter rules · $blockedRequests requests blocked</div>
 </footer>
 

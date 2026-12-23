@@ -72,4 +72,8 @@ dependencies {
     // androidx.core 1.19.0+ requires compileSdk 37 and 1.20.0+ requires minSdk 24.
     //noinspection GradleDependency
     implementation("androidx.core:core:1.18.0")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
 }

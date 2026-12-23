@@ -48,14 +48,29 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -94,11 +109,44 @@ class MainActivity : Activity() {
     private lateinit var btnHome: ImageButton
     private lateinit var btnBookmark: ImageButton
     private lateinit var btnShield: ImageButton
-    private lateinit var btnSync: ImageButton
+    private lateinit var btnNativePlayer: ImageButton
     private lateinit var btnUpdate: ImageButton
     private lateinit var btnNav: ImageButton
     private lateinit var btnClose: ImageButton
     private lateinit var cursorView: CursorView
+    private lateinit var playerView: PlayerView
+    private lateinit var playerControls: LinearLayout
+    private lateinit var playerTitle: TextView
+    private lateinit var playerTime: TextView
+    private lateinit var playerSeek: SeekBar
+    private lateinit var btnPlayerPlay: Button
+    private lateinit var btnPlayerBack: Button
+    private lateinit var btnPlayerForward: Button
+    private lateinit var btnPlayerSpeed: Button
+    private lateinit var btnPlayerAudio: Button
+    private lateinit var btnPlayerSubtitles: Button
+    private lateinit var btnPlayerClose: Button
+
+    private var player: ExoPlayer? = null
+    private var nativePlayerOpening = false
+    private var nativeAutoOpenGeneration = 0
+    private var lastNativeSeekAt = 0L
+    private var lastNativeSeekDir = 0
+    private var nativeSeekStreak = 0
+    private var playerTrackDialog: AlertDialog? = null
+    private var currentTracks: Tracks? = null
+    private val capturedMedia = java.util.concurrent.CopyOnWriteArrayList<CapturedMedia>()
+    private val lastMediaRequestAt = java.util.concurrent.atomic.AtomicLong(0L)
+    private var nativeOpenGeneration = 0
+    private var nativePageWasPlaying = false
+    private var nativePageStartMs = 0L
+    private var nativeTimeQueryPending = false
+    // Set when a pending time query (which pauses the page) was canceled by onPause;
+    // BridgeScript no-ops undoTimePause if no playing video was actually paused.
+    private var undoTimePauseOnResume = false
+    private var activityResumed = false
+
+    private data class CapturedMedia(val url: String, val at: Long)
 
     private lateinit var blocker: AdBlocker
     private lateinit var bookmarks: BookmarkStore
@@ -146,7 +194,6 @@ class MainActivity : Activity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var shieldDialog: AlertDialog? = null
-    private var avDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
     private var bookmarkDialog: AlertDialog? = null
     private var updateStatusText: TextView? = null
@@ -225,12 +272,25 @@ class MainActivity : Activity() {
         btnHome = findViewById(R.id.btnHome)
         btnBookmark = findViewById(R.id.btnBookmark)
         btnShield = findViewById(R.id.btnShield)
-        btnSync = findViewById(R.id.btnSync)
+        btnNativePlayer = findViewById(R.id.btnNative)
         btnUpdate = findViewById(R.id.btnUpdate)
         updateBadge = findViewById(R.id.updateBadge)
         btnNav = findViewById(R.id.btnNav)
         btnClose = findViewById(R.id.btnClose)
         cursorView = findViewById(R.id.cursor)
+        playerView = findViewById(R.id.playerView)
+        playerControls = findViewById(R.id.playerControls)
+        playerTitle = findViewById(R.id.playerTitle)
+        playerTime = findViewById(R.id.playerTime)
+        playerSeek = findViewById(R.id.playerSeek)
+        btnPlayerPlay = findViewById(R.id.btnPlayerPlay)
+        btnPlayerBack = findViewById(R.id.btnPlayerBack)
+        btnPlayerForward = findViewById(R.id.btnPlayerForward)
+        btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
+        btnPlayerAudio = findViewById(R.id.btnPlayerAudio)
+        btnPlayerSubtitles = findViewById(R.id.btnPlayerSubtitles)
+        btnPlayerClose = findViewById(R.id.btnPlayerClose)
+        wireNativePlayerControls()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveMode()
@@ -335,7 +395,6 @@ class MainActivity : Activity() {
                 WebViewCompat.addDocumentStartJavaScript(webView, ShieldScript.JS, setOf("*"))
                 WebViewCompat.addDocumentStartJavaScript(webView, NavScript.JS, setOf("*"))
                 WebViewCompat.addDocumentStartJavaScript(webView, BridgeScript.JS, setOf("*"))
-                WebViewCompat.addDocumentStartJavaScript(webView, VideoBoostScript.JS, setOf("*"))
             } catch (_: Throwable) {
                 // Without document-start script, native blocks and initialization
                 // in onPageFinished still apply.
@@ -358,6 +417,14 @@ class MainActivity : Activity() {
                     blockedSubresourceResponse(url)
                 }
             }
+            if (isDirectMediaRequest(url, request)) {
+                val now = SystemClock.elapsedRealtime()
+                lastMediaRequestAt.set(now)
+                val mediaUrl = url.toString()
+                if (!isMediaSegmentUrl(url) && mediaCandidateScore(mediaUrl) < 50) {
+                    rememberMediaUrl(mediaUrl, now)
+                }
+            }
             return null
         }
 
@@ -378,6 +445,11 @@ class MainActivity : Activity() {
             val startedUrl = url ?: return
             currentUrl = startedUrl
             localPage = classify(startedUrl)
+            if (localPage == LocalPage.NONE) {
+                cancelPendingNativeOpen()
+                synchronized(capturedMedia) { capturedMedia.clear() }
+                lastMediaRequestAt.set(0L)
+            }
             if (localPage == LocalPage.NONE &&
                 (startedUrl.startsWith("http://") || startedUrl.startsWith("https://"))
             ) {
@@ -421,7 +493,6 @@ class MainActivity : Activity() {
             syncNavModeToPage(
                 autoFocus = navMode == NavMode.DIRECT && !toolbarVisible
             )
-            applyAvSync()
             if (localPage == LocalPage.NONE) {
                 var restoreY = 0
                 val restoreUrl = pendingScrollRestoreUrl
@@ -740,6 +811,7 @@ class MainActivity : Activity() {
             return
         }
 
+        cancelPendingNativeOpen()
         reorderSeq++
         reorderActive = false
         reorderUrl = null
@@ -795,6 +867,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadHome() {
+        cancelPendingNativeOpen()
         reorderSeq++
         reorderActive = false
         reorderUrl = null
@@ -1091,6 +1164,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     private fun reloadCurrentPage() {
+        cancelPendingNativeOpen()
         hideToolbar()
         if (localPage == LocalPage.HOME) {
             loadHome()
@@ -1119,7 +1193,7 @@ class MainActivity : Activity() {
         btnHome.setOnClickListener { loadHome() }
         btnBookmark.setOnClickListener { toggleBookmark() }
         btnShield.setOnClickListener { showShieldDialog() }
-        btnSync.setOnClickListener { showAvSyncDialog() }
+        btnNativePlayer.setOnClickListener { openNativePlayer() }
         btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
         btnNav.setOnClickListener { toggleNavMode() }
         btnClose.setOnClickListener { hideToolbar() }
@@ -1340,11 +1414,11 @@ class MainActivity : Activity() {
     }
 
     private fun isAnyDialogShowing(): Boolean =
-        shieldDialog?.isShowing == true || avDialog?.isShowing == true ||
+        shieldDialog?.isShowing == true ||
             updateDialog?.isShowing == true || bookmarkDialog?.isShowing == true
 
     private fun fullscreenVideoActive(): Boolean =
-        fullscreenView != null || pageFullscreen
+        fullscreenView != null || pageFullscreen || player != null
 
     private fun scheduleCursorAutoHide() {
         mainHandler.removeCallbacks(cursorAutoHideRunnable)
@@ -1374,8 +1448,8 @@ class MainActivity : Activity() {
         // screen in pointer mode, the pointer hides after a short idle period and
         // reappears on the next key press.
         val pointerActive = navMode == NavMode.POINTER || fullscreenView != null
-        val cursorVisible = !toolbarVisible && !dialogShowing && pointerActive &&
-            !cursorAutoHidden && !reorderActive
+        val cursorVisible = player == null && !toolbarVisible && !dialogShowing &&
+            pointerActive && !cursorAutoHidden && !reorderActive
         cursorView.visibility = if (cursorVisible) View.VISIBLE else View.GONE
         if (cursorVisible) {
             cursorView.bringToFront()
@@ -1882,111 +1956,778 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // A/V sync (audio lead of the second audio path during fast playback)
+    // Built-in native player (Media3/ExoPlayer)
     // ---------------------------------------------------------------------------------------
 
-    private fun avSyncMs(): Int =
-        getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getInt("av_sync_ms", 200)
-            .coerceIn(0, 3000)
+    private fun isDirectMediaRequest(url: Uri, request: WebResourceRequest): Boolean {
+        val path = (url.path ?: "").lowercase()
+        val ext = path.substringAfterLast('.', "")
+        if (ext in setOf(
+                "m3u8", "m3u", "mpd", "mp4", "m4v", "webm", "mkv", "mov",
+                "flv", "avi", "3gp", "ogv", "ts"
+            )
+        ) return true
+        val headers = request.requestHeaders ?: return false
+        for ((key, value) in headers) {
+            if (key.equals("Accept", ignoreCase = true)) {
+                val v = value.lowercase()
+                if (v.contains("mpegurl") || v.contains("dash+xml") ||
+                    v.startsWith("video/") || v.contains("video/")
+                ) return true
+            }
+        }
+        return false
+    }
 
-    private fun applyAvSync() {
-        val seconds = avSyncMs() / 1000.0
+    private fun isMediaSegmentUrl(url: Uri): Boolean {
+        val path = (url.path ?: "").lowercase()
+        val name = path.substringAfterLast('/')
+        val ext = path.substringAfterLast('.', "")
+        if (ext == "ts" || ext == "m4s") return true
+        if (name.startsWith("init") || path.contains("init-") ||
+            path.contains("segment") || path.contains("frag")
+        ) return true
+        return false
+    }
+
+    private fun rememberMediaUrl(url: String, at: Long) {
+        if (url.isBlank()) return
+        synchronized(capturedMedia) {
+            capturedMedia.removeAll { it.url == url }
+            capturedMedia.add(CapturedMedia(url, at))
+            while (capturedMedia.size > 32) {
+                var removeIndex = 0
+                for (i in capturedMedia.indices) {
+                    if (mediaCandidateScore(capturedMedia[i].url) > 1) {
+                        removeIndex = i
+                        break
+                    }
+                }
+                capturedMedia.removeAt(removeIndex)
+            }
+        }
+    }
+
+    private fun hasPlayableCapturedMedia(): Boolean {
+        return synchronized(capturedMedia) {
+            capturedMedia.any { isPlayableMediaUrl(it.url) }
+        }
+    }
+
+    private fun sendUndoTimePause() {
         webView.evaluateJavascript(
-            "(function(){try{if(window.__couchSetSyncLatency){window.__couchSetSyncLatency(" +
-                seconds + ");}}catch(e){}})();",
+            "(function(){try{window.postMessage({__couchNavCmd:'undoTimePause'},'*');}catch(e){}})();",
             null
         )
     }
 
-    private fun showAvSyncDialog() {
-        if (isAnyDialogShowing()) return
+    private fun cancelPendingNativeOpen(restorePage: Boolean = false) {
+        val restore = restorePage && nativeTimeQueryPending
+        nativeOpenGeneration++
+        nativeAutoOpenGeneration++
+        nativePlayerOpening = false
+        nativeTimeQueryPending = false
+        undoTimePauseOnResume = false
+        if (restore) sendUndoTimePause()
+    }
 
-        val pad = dp(22f).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(8f).toInt(), pad, 0)
+    private fun mediaCandidateScore(url: String): Int {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            return 99
         }
+        val path = Uri.parse(url).path?.lowercase() ?: ""
+        val name = path.substringAfterLast('/')
+        val ext = path.substringAfterLast('.', "")
+        if (ext == "ts" || ext == "m4s") return 99
+        if (name.startsWith("init") || path.contains("init-") ||
+            path.contains("segment") || path.contains("frag")
+        ) return 50
+        if (ext == "m3u8" || ext == "mpd" || ext == "m3u") {
+            if (name.contains("master") || name.contains("manifest") || path.contains("master")) return 0
+            return 1
+        }
+        if (ext in setOf("mp4", "m4v", "webm", "mkv", "mov", "flv", "avi", "3gp", "ogv")) {
+            return 2
+        }
+        return 3
+    }
 
-        val info = TextView(this).apply {
-            textSize = 16f
-            setTextColor(Color.parseColor("#C3D0DE"))
-            setLineSpacing(dp(3f), 1f)
-        }
-        container.addView(info)
+    private fun isPlayableMediaUrl(url: String): Boolean = mediaCandidateScore(url) < 50
 
-        fun refresh() {
-            info.text = getString(R.string.av_sync_info, avSyncMs())
+    private fun mediaTitle(url: String): String {
+        return try {
+            val path = Uri.parse(url).path ?: ""
+            val name = path.substringAfterLast('/')
+            if (name.isNotBlank() && !name.contains("m3u8") && !name.contains("mpd")) name
+            else webView.title ?: getString(R.string.app_name)
+        } catch (_: Exception) {
+            getString(R.string.app_name)
         }
-        refresh()
+    }
 
-        fun setMs(value: Int) {
-            val next = value.coerceIn(0, 3000)
-            getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .edit().putInt("av_sync_ms", next).apply()
-            refresh()
-            applyAvSync()
+    private fun chooseMediaCandidate(
+        jsCandidates: List<String>,
+        captured: List<CapturedMedia>
+    ): String? {
+        val jsPlayable = jsCandidates.filter { isPlayableMediaUrl(it) }
+        val ordered = captured.asReversed()
+        val playable = ordered.filter { isPlayableMediaUrl(it.url) }
+        val manifests = playable.filter { mediaCandidateScore(it.url) <= 1 }
+        val newestPlayableAt = playable.maxOfOrNull { it.at } ?: 0L
+        val newestManifestAt = manifests.maxOfOrNull { it.at } ?: 0L
+        val manifestsStale = manifests.isNotEmpty() &&
+            newestPlayableAt - newestManifestAt > 5000L
+        val filtered = if (manifests.isNotEmpty() && !manifestsStale) {
+            val recentManifestUrls = manifests
+                .filter { newestManifestAt - it.at <= 5000L }
+                .map { it.url }
+                .toHashSet()
+            playable.filter {
+                mediaCandidateScore(it.url) > 1 || recentManifestUrls.contains(it.url)
+            }
+        } else if (manifestsStale) {
+            playable.filter { mediaCandidateScore(it.url) > 1 }
+        } else {
+            playable
         }
+        // Rank direct JS candidates and captured stream URLs together so an
+        // unrelated preview/video in the top document cannot outrank the
+        // iframe's captured manifest just because it came from JS.
+        val combined = ArrayList<String>(jsPlayable.size + filtered.size)
+        combined.addAll(jsPlayable)
+        for (entry in filtered) combined.add(entry.url)
+        if (combined.isEmpty()) {
+            return playable.firstOrNull()?.url
+        }
+        return combined.minByOrNull { mediaCandidateScore(it) }
+    }
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(14f).toInt(), 0, 0)
+    private fun openNativePlayer() {
+        if (player != null || nativePlayerOpening) return
+        if (localPage != LocalPage.NONE) {
+            toast(getString(R.string.native_player_not_found))
+            return
         }
-        fun addStepButton(label: String, delta: Int) {
-            val b = makeDialogButton(label)
-            b.setOnClickListener { setMs(avSyncMs() + delta) }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(52f).toInt()
-            )
-            lp.marginEnd = dp(8f).toInt()
-            row.addView(b, lp)
+        nativePlayerOpening = true
+        val openGeneration = nativeOpenGeneration
+        val js = "(function(){try{var out=[];var seen={};" +
+            "function add(u){if(!u)return;u=String(u);" +
+            "if(!/^https?:/i.test(u))return;if(seen[u])return;seen[u]=1;out.push(u);}" +
+            "var vs=document.querySelectorAll('video,audio');" +
+            "for(var i=0;i<vs.length;i++){add(vs[i].currentSrc);add(vs[i].src);" +
+            "var ss=vs[i].querySelectorAll('source');for(var j=0;j<ss.length;j++)add(ss[j].src);}" +
+            "return JSON.stringify(out);}catch(e){return '[]';}})()"
+        webView.evaluateJavascript(js) { raw ->
+            if (openGeneration != nativeOpenGeneration || isFinishing || isDestroyed) {
+                if (openGeneration == nativeOpenGeneration) nativePlayerOpening = false
+                return@evaluateJavascript
+            }
+            val jsCandidates = ArrayList<String>()
+            try {
+                var text = raw ?: "[]"
+                val parsed = JSONTokener(text).nextValue()
+                if (parsed is String) text = parsed
+                val arr = JSONArray(text)
+                for (i in 0 until arr.length()) {
+                    val u = arr.optString(i, "")
+                    if (u.isNotBlank()) jsCandidates.add(u)
+                }
+            } catch (_: Exception) {}
+            val captured = synchronized(capturedMedia) {
+                capturedMedia.toList()
+            }
+            val chosen = chooseMediaCandidate(jsCandidates, captured)
+            if (chosen.isNullOrBlank()) {
+                nativePlayerOpening = false
+                toast(getString(R.string.native_player_not_found))
+            } else {
+                requestStreamStartTime(chosen)
+            }
         }
-        addStepButton("\u2212100", -100)
-        addStepButton("\u221220", -20)
-        addStepButton("+20", 20)
-        addStepButton("+100", 100)
-        container.addView(row)
+    }
 
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10f).toInt(), 0, 0)
+    private fun requestStreamStartTime(chosenUrl: String) {
+        val generation = nativeOpenGeneration
+        nativeTimeQueryPending = true
+        val reqId = "t" + System.currentTimeMillis()
+        val startJs = "(function(){try{window.__couchStreamTimes=window.__couchStreamTimes||{};" +
+            "var id='" + reqId + "';window.__couchStreamTimes[id]=[];" +
+            "window.postMessage({__couchTimeQuery:id,pause:true},'*');return id;}catch(e){return '';}})()"
+        webView.evaluateJavascript(startJs) { _ ->
+            mainHandler.postDelayed({
+                if (generation != nativeOpenGeneration || player != null ||
+                    isFinishing || isDestroyed
+                ) {
+                    if (generation == nativeOpenGeneration) {
+                        nativePlayerOpening = false
+                        nativeTimeQueryPending = false
+                    }
+                    return@postDelayed
+                }
+                val readJs = "(function(){try{var a=window.__couchStreamTimes&&window.__couchStreamTimes['" +
+                    reqId + "'];return JSON.stringify(a||[]);}catch(e){return '[]';}})()"
+                webView.evaluateJavascript(readJs) { raw ->
+                    if (generation != nativeOpenGeneration || isFinishing || isDestroyed) {
+                        if (generation == nativeOpenGeneration) {
+                            nativePlayerOpening = false
+                            nativeTimeQueryPending = false
+                        }
+                        return@evaluateJavascript
+                    }
+                    val pageState = parsePageVideoState(raw)
+                    val startMs = pageState?.let {
+                        (it.t * 1000.0).toLong().coerceAtLeast(0L)
+                    } ?: 0L
+                    nativePageStartMs = startMs
+                    nativePageWasPlaying = pageState != null && !pageState.paused
+                    nativePlayerOpening = false
+                    nativeTimeQueryPending = false
+                    if (player == null) startNativePlayer(chosenUrl, startMs)
+                }
+            }, 280L)
         }
-        fun addStepButton2(label: String, delta: Int) {
-            val b = makeDialogButton(label)
-            b.setOnClickListener { setMs(avSyncMs() + delta) }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(52f).toInt()
-            )
-            lp.marginEnd = dp(8f).toInt()
-            row2.addView(b, lp)
-        }
-        addStepButton2("\u2212500", -500)
-        addStepButton2("+500", 500)
-        val reset = makeDialogButton(getString(R.string.av_sync_reset))
-        reset.setOnClickListener { setMs(200) }
-        row2.addView(
-            reset,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(52f).toInt()
-            )
-        )
-        container.addView(row2)
+    }
 
+    private fun playerButtons(): List<Button> = listOf(
+        btnPlayerPlay, btnPlayerBack, btnPlayerForward, btnPlayerSpeed,
+        btnPlayerAudio, btnPlayerSubtitles, btnPlayerClose
+    )
+
+    private fun wireNativePlayerControls() {
+        btnPlayerPlay.setOnClickListener { toggleNativePlayback() }
+        btnPlayerBack.setOnClickListener { nativeSeekDirectional(-1, 10000L, false) }
+        btnPlayerForward.setOnClickListener { nativeSeekDirectional(1, 10000L, false) }
+        btnPlayerSpeed.setOnClickListener { showSpeedDialog() }
+        btnPlayerAudio.setOnClickListener { showTrackDialog(C.TRACK_TYPE_AUDIO) }
+        btnPlayerSubtitles.setOnClickListener { showTrackDialog(C.TRACK_TYPE_TEXT) }
+        btnPlayerClose.setOnClickListener { closeNativePlayer() }
+        for (button in playerButtons()) {
+            button.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && player != null) resetPlayerControlsTimer()
+            }
+        }
+        playerSeek.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus && player != null) resetPlayerControlsTimer()
+        }
+        playerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val exo = player ?: return
+                val duration = exo.duration
+                if (duration > 0) {
+                    val target = (duration * progress / 1000L).coerceIn(0L, duration)
+                    exo.seekTo(target)
+                    updateNativePlayerProgress()
+                    resetPlayerControlsTimer()
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                playerSeekTracking = true
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                playerSeekTracking = false
+                updateNativePlayerProgress()
+                resetPlayerControlsTimer()
+            }
+        })
+    }
+
+    private var playerSeekTracking = false
+
+    private val playerProgressRunnable = object : Runnable {
+        override fun run() {
+            if (player == null) return
+            updateNativePlayerProgress()
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun formatPlayerTime(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L)) / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val sec = totalSec % 60L
+        return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec)
+        else String.format(java.util.Locale.US, "%d:%02d", m, sec)
+    }
+
+    private fun updateNativePlayerProgress() {
+        val exo = player ?: return
+        val pos = try { exo.currentPosition.coerceAtLeast(0L) } catch (_: Exception) { 0L }
+        val dur = try { exo.duration } catch (_: Exception) { 0L }
+        if (!playerSeekTracking) {
+            val max = playerSeek.max.coerceAtLeast(1)
+            if (dur > 0L) {
+                val p = ((pos.toDouble() / dur.toDouble()) * max).toInt().coerceIn(0, max)
+                playerSeek.progress = p
+            } else {
+                playerSeek.progress = 0
+            }
+        }
+        val durationText = if (dur > 0L) formatPlayerTime(dur) else "--:--"
+        playerTime.text = formatPlayerTime(pos) + " / " + durationText
+    }
+
+    private val playerControlsHideRunnable = object : Runnable {
+        override fun run() {
+            if (player == null) return
+            if (playerTrackDialog?.isShowing == true) {
+                playerControls.postDelayed(this, 1000)
+                return
+            }
+            playerControls.visibility = View.GONE
+        }
+    }
+
+    private fun resetPlayerControlsTimer() {
+        if (player == null) return
+        playerControls.removeCallbacks(playerControlsHideRunnable)
+        if (playerTrackDialog?.isShowing != true) {
+            playerControls.postDelayed(playerControlsHideRunnable, 5000)
+        }
+    }
+
+    private fun showPlayerControls(focusPlay: Boolean) {
+        if (player == null) return
+        playerControls.visibility = View.VISIBLE
+        playerControls.bringToFront()
+        val focused = currentFocus
+        if (focusPlay || (playerButtons().none { it === focused } && playerSeek !== focused)) {
+            btnPlayerPlay.requestFocus()
+        }
+        updateNativePlayerProgress()
+        resetPlayerControlsTimer()
+    }
+
+    private fun showPlayerSeekControls() {
+        if (player == null) return
+        playerControls.visibility = View.VISIBLE
+        playerControls.bringToFront()
+        playerSeek.requestFocus()
+        updateNativePlayerProgress()
+        resetPlayerControlsTimer()
+    }
+
+    private fun updateNativePlayerButtons() {
+        val exo = player ?: return
+        btnPlayerPlay.text = getString(if (exo.playWhenReady) R.string.player_pause else R.string.player_play)
+        val speed = exo.playbackParameters.speed
+        val speedLabel = if (kotlin.math.abs(speed - Math.round(speed)) < 0.01f) {
+            "${speed.toInt()}×"
+        } else {
+            "${speed}×"
+        }
+        btnPlayerSpeed.text = getString(R.string.player_speed) + " " + speedLabel
+        val tracks = currentTracks
+        if (tracks != null) {
+            btnPlayerAudio.isEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+            btnPlayerSubtitles.isEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+        }
+    }
+
+    private fun savedPlayerSpeed(): Float {
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val speed = prefs.getFloat(KEY_PLAYER_SPEED, 1f)
+        val allowed = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        return if (allowed.any { kotlin.math.abs(it - speed) < 0.001f }) speed else 1f
+    }
+
+    private fun savePlayerSpeed(speed: Float) {
+        getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit().putFloat(KEY_PLAYER_SPEED, speed).apply()
+    }
+
+    private fun showSpeedDialog() {
+        val exo = player ?: return
+        val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val labels = speeds.map { speed ->
+            if (kotlin.math.abs(speed - Math.round(speed)) < 0.01f) "${speed.toInt()}×" else "${speed}×"
+        }.toTypedArray()
+        val current = exo.playbackParameters.speed
+        val selected = speeds.indices.minByOrNull { kotlin.math.abs(speeds[it] - current) } ?: 2
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.av_sync_title)
-            .setView(container)
-            .setPositiveButton(R.string.shield_close, null)
+            .setTitle(R.string.player_speed_title)
+            .setSingleChoiceItems(labels, selected) { d, which ->
+                savePlayerSpeed(speeds[which])
+                player?.setPlaybackSpeed(speeds[which])
+                updateNativePlayerButtons()
+                d.dismiss()
+            }
+            .setNegativeButton(R.string.shield_close, null)
             .create()
-        avDialog = dialog
+        playerTrackDialog = dialog
         dialog.setOnDismissListener {
-            avDialog = null
-            syncOverlayVisibility()
+            playerTrackDialog = null
+            showPlayerControls(false)
         }
+        resetPlayerControlsTimer()
         dialog.show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun showTrackDialog(type: Int) {
+        val exo = player ?: return
+        val tracks = exo.currentTracks
+        val labels = ArrayList<String>()
+        val actions = ArrayList<Pair<Tracks.Group, Int>?>()
+        labels.add(if (type == C.TRACK_TYPE_AUDIO) "Auto" else "Off")
+        actions.add(null)
+        var selected = 0
+        for (group in tracks.groups) {
+            if (group.type != type) continue
+            for (i in 0 until group.length) {
+                val format = group.getTrackFormat(i)
+                val parts = ArrayList<String>()
+                val lang = format.language
+                val trackLabel = format.label
+                if (!lang.isNullOrBlank() && lang != "und") parts.add(lang)
+                if (!trackLabel.isNullOrBlank()) parts.add(trackLabel)
+                if (parts.isEmpty()) parts.add("Track " + labels.size)
+                labels.add(parts.distinct().joinToString(" / "))
+                actions.add(group to i)
+                if (group.isTrackSelected(i)) selected = labels.size - 1
+            }
+        }
+        if (labels.size <= 1) {
+            toast(getString(R.string.native_player_no_tracks))
+            return
+        }
+        val titleRes = if (type == C.TRACK_TYPE_AUDIO) R.string.player_audio_title
+            else R.string.player_subtitles_title
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(titleRes)
+            .setSingleChoiceItems(labels.toTypedArray(), selected) { d, which ->
+                val exoNow = player
+                if (exoNow != null) {
+                    val action = actions[which]
+                    var builder = exoNow.trackSelectionParameters.buildUpon()
+                    if (which == 0) {
+                        builder = builder.clearOverridesOfType(type)
+                        builder = if (type == C.TRACK_TYPE_AUDIO) {
+                            builder.setTrackTypeDisabled(type, false)
+                        } else {
+                            builder.setTrackTypeDisabled(type, true)
+                        }
+                    } else if (action != null) {
+                        builder = builder.setTrackTypeDisabled(type, false)
+                        builder = builder.setOverrideForType(
+                            TrackSelectionOverride(action.first.mediaTrackGroup, action.second)
+                        )
+                    }
+                    exoNow.trackSelectionParameters = builder.build()
+                }
+                d.dismiss()
+            }
+            .setNegativeButton(R.string.shield_close, null)
+            .create()
+        playerTrackDialog = dialog
+        dialog.setOnDismissListener {
+            playerTrackDialog = null
+            showPlayerControls(false)
+        }
+        resetPlayerControlsTimer()
+        dialog.show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startNativePlayer(url: String, startPositionMs: Long = 0L) {
+        hideToolbar()
+        try {
+            // Stop playback inside the page before taking over natively.
+            webView.evaluateJavascript(
+                "(function(){try{var m=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<m.length;i++){try{if(!m[i].paused)m[i].pause();}catch(e){}}}catch(e){}})();",
+                null
+            )
+            webView.onPause()
+            webView.pauseTimers()
+
+            val headers = mutableMapOf(
+                "User-Agent" to webView.settings.userAgentString
+            )
+            if (currentUrl.startsWith("http://") || currentUrl.startsWith("https://")) {
+                headers["Referer"] = currentUrl
+            }
+            val cookie = CookieManager.getInstance().getCookie(url)
+            if (!cookie.isNullOrBlank()) headers["Cookie"] = cookie
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(headers)
+                .setAllowCrossProtocolRedirects(true)
+            val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+            val exo = ExoPlayer.Builder(this, mediaSourceFactory).build()
+            exo.setPlaybackSpeed(savedPlayerSpeed())
+            player = exo
+            currentTracks = null
+            lastNativeSeekAt = 0L
+            lastNativeSeekDir = 0
+            nativeSeekStreak = 0
+            playerView.player = exo
+            val title = mediaTitle(url)
+            playerTitle.text = title
+            playerControls.visibility = View.VISIBLE
+            playerView.visibility = View.VISIBLE
+            playerView.bringToFront()
+            playerControls.bringToFront()
+            cursorView.visibility = View.GONE
+            applyImmersiveMode()
+            exo.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (player === exo) {
+                        toast(getString(R.string.native_player_error))
+                        closeNativePlayer(syncTime = false, restorePagePlayback = true)
+                    }
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    updateNativePlayerButtons()
+                    updateNativePlayerProgress()
+                    if (playbackState == Player.STATE_ENDED && player === exo) {
+                        closeNativePlayer()
+                    }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updateNativePlayerButtons()
+                }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    updateNativePlayerButtons()
+                }
+                override fun onTracksChanged(tracks: Tracks) {
+                    currentTracks = tracks
+                    updateNativePlayerButtons()
+                    updateNativePlayerProgress()
+                }
+            })
+            val item = MediaItem.Builder()
+                .setUri(url)
+                .setMediaMetadata(
+                    MediaMetadata.Builder().setTitle(title).build()
+                )
+                .build()
+            if (startPositionMs > 0L) {
+                exo.setMediaItem(item, startPositionMs)
+            } else {
+                exo.setMediaItem(item)
+            }
+            exo.prepare()
+            exo.playWhenReady = true
+            updateNativePlayerButtons()
+            showPlayerControls(true)
+            mainHandler.removeCallbacks(playerProgressRunnable)
+            mainHandler.post(playerProgressRunnable)
+        } catch (_: Exception) {
+            toast(getString(R.string.native_player_error))
+            closeNativePlayer(syncTime = false, restorePagePlayback = true)
+        }
+    }
+
+    private fun closeNativePlayer(
+        syncTime: Boolean = true,
+        restorePagePlayback: Boolean = false
+    ) {
+        val exo = player
+        val syncPositionMs = exo?.let { e ->
+            try { e.currentPosition.coerceAtLeast(0L) } catch (_: Exception) { 0L }
+        } ?: 0L
+        val syncPlaying = exo?.let { e ->
+            try { e.playWhenReady && e.playbackState != Player.STATE_ENDED } catch (_: Exception) { false }
+        } ?: false
+        val restorePlayback = restorePagePlayback && nativePageWasPlaying
+        val restorePositionMs = if (syncPositionMs > 0L) syncPositionMs else nativePageStartMs
+        player = null
+        nativeOpenGeneration++
+        nativeAutoOpenGeneration++
+        nativePlayerOpening = false
+        nativeTimeQueryPending = false
+        currentTracks = null
+        try {
+            playerTrackDialog?.dismiss()
+        } catch (_: Exception) {}
+        playerTrackDialog = null
+        try {
+            playerControls.removeCallbacks(playerControlsHideRunnable)
+            mainHandler.removeCallbacks(playerProgressRunnable)
+            playerSeekTracking = false
+            playerSeek.progress = 0
+            playerTime.text = "0:00 / 0:00"
+            exo?.release()
+        } catch (_: Exception) {}
+        try {
+            playerView.player = null
+        } catch (_: Exception) {}
+        playerView.visibility = View.GONE
+        playerControls.visibility = View.GONE
+        try {
+            if (activityResumed) {
+                webView.onResume()
+                webView.resumeTimers()
+                if (syncTime && exo != null) {
+                    val seconds = syncPositionMs / 1000.0
+                    val js = "(function(){try{window.postMessage({__couchNavCmd:'setTime',time:" +
+                        seconds + ",play:" + syncPlaying + "},'*');}catch(e){}})();"
+                    webView.evaluateJavascript(js, null)
+                } else if (restorePlayback) {
+                    val seconds = restorePositionMs / 1000.0
+                    val js = "(function(){try{window.postMessage({__couchNavCmd:'setTime',time:" +
+                        seconds + ",play:true},'*');}catch(e){}})();"
+                    webView.evaluateJavascript(js, null)
+                }
+                webView.requestFocus()
+            } else if (restorePlayback) {
+                undoTimePauseOnResume = true
+            }
+        } catch (_: Exception) {}
+        nativePageWasPlaying = false
+        nativePageStartMs = 0L
         syncOverlayVisibility()
+        applyImmersiveMode()
+    }
+
+    private fun toggleNativePlayback() {
+        val exo = player ?: return
+        if (exo.playWhenReady) exo.pause() else exo.play()
+        updateNativePlayerButtons()
+        resetPlayerControlsTimer()
+    }
+
+    private fun nativeSeekDirectional(direction: Int, baseMs: Long, repeat: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val windowMs = if (repeat) 1000L else 700L
+        if (direction == lastNativeSeekDir && now - lastNativeSeekAt <= windowMs) {
+            nativeSeekStreak = (nativeSeekStreak + 1).coerceAtMost(6)
+        } else {
+            nativeSeekStreak = 1
+        }
+        lastNativeSeekAt = now
+        lastNativeSeekDir = direction
+        val shift = (nativeSeekStreak - 1).coerceAtMost(4)
+        var step = baseMs shl shift
+        if (step > 120000L) step = 120000L
+        nativeSeekBy(direction.toLong() * step)
+    }
+
+    private fun nativeSeekBy(deltaMs: Long) {
+        val exo = player ?: return
+        val duration = exo.duration
+        val target = exo.currentPosition + deltaMs
+        exo.seekTo(if (duration > 0) target.coerceIn(0L, duration) else target.coerceAtLeast(0L))
+        updateNativePlayerProgress()
+        if (playerControls.visibility == View.VISIBLE) resetPlayerControlsTimer()
+    }
+
+    private fun handleNativePlayerKey(event: KeyEvent): Boolean {
+        if (player == null) return false
+        val down = event.action == KeyEvent.ACTION_DOWN
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                if (down && event.repeatCount == 0) closeNativePlayer()
+                return true
+            }
+            KeyEvent.KEYCODE_PROG_GREEN -> {
+                if (down && event.repeatCount == 0) closeNativePlayer()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                if (down && event.repeatCount == 0) toggleNativePlayback()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (down) player?.play()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (down) player?.pause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (down) {
+                    nativeSeekDirectional(-1, 10000L, event.repeatCount > 0)
+                    showPlayerSeekControls()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (down) {
+                    nativeSeekDirectional(1, 10000L, event.repeatCount > 0)
+                    showPlayerSeekControls()
+                }
+                return true
+            }
+        }
+        val enabledButtons = playerButtons().filter { it.isEnabled }
+        val controlsVisible = playerControls.visibility == View.VISIBLE
+        val seekFocused = controlsVisible && currentFocus === playerSeek
+        val controlsFocused = seekFocused || (controlsVisible && enabledButtons.any { it === currentFocus })
+        if (seekFocused) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (down) nativeSeekDirectional(-1, 5000L, event.repeatCount > 0)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (down) nativeSeekDirectional(1, 5000L, event.repeatCount > 0)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> return true
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> return true
+            }
+        } else if (controlsFocused) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (down) {
+                        val idx = enabledButtons.indexOfFirst { it === currentFocus }
+                        val next = (idx - 1 + enabledButtons.size) % enabledButtons.size
+                        enabledButtons[next].requestFocus()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (down) {
+                        val idx = enabledButtons.indexOfFirst { it === currentFocus }
+                        val next = (idx + 1) % enabledButtons.size
+                        enabledButtons[next].requestFocus()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> return true
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> return false
+            }
+        } else if (controlsVisible) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || event.keyCode == KeyEvent.KEYCODE_BUTTON_A
+            ) {
+                if (down && event.repeatCount == 0) showPlayerControls(true)
+                return true
+            }
+        } else {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SEARCH -> {
+                    if (down && event.repeatCount == 0) showPlayerControls(true)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (down) {
+                        nativeSeekDirectional(-1, 5000L, event.repeatCount > 0)
+                        showPlayerSeekControls()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (down) {
+                        nativeSeekDirectional(1, 5000L, event.repeatCount > 0)
+                        showPlayerSeekControls()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down && event.repeatCount == 0) showPlayerControls(true)
+                    return true
+                }
+            }
+        }
+        return true
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2023,7 +2764,7 @@ class MainActivity : Activity() {
     private fun setupToolbarTooltips() {
         val buttons = listOf(
             btnBack, btnForward, btnReload, btnHome, btnBookmark,
-            btnShield, btnSync, btnUpdate, btnNav, btnClose
+            btnShield, btnNativePlayer, btnUpdate, btnNav, btnClose
         )
         for (button in buttons) {
             button.setOnFocusChangeListener { view, hasFocus ->
@@ -2048,7 +2789,7 @@ class MainActivity : Activity() {
                 getString(if (marked) R.string.tip_bookmark_remove else R.string.tip_bookmark_add)
             }
             R.id.btnShield -> getString(R.string.tip_shield)
-            R.id.btnSync -> getString(R.string.tip_sync)
+            R.id.btnNative -> getString(R.string.tip_native_player)
             R.id.btnUpdate -> getString(R.string.tip_update)
             R.id.btnNav -> getString(
                 if (navMode == NavMode.DIRECT) R.string.tip_nav_direct else R.string.tip_nav_pointer
@@ -2116,13 +2857,25 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (player != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE ||
+                event.keyCode == KeyEvent.KEYCODE_POWER ||
+                event.keyCode == KeyEvent.KEYCODE_HOME
+            ) {
+                return super.dispatchKeyEvent(event)
+            }
+            if (handleNativePlayerKey(event)) return true
+            return super.dispatchKeyEvent(event)
+        }
         if (reorderActive && !toolbarVisible && !isAnyDialogShowing() &&
             handleBookmarkReorderKey(event)
         ) {
             return true
         }
         // Remote control color buttons:
-        // Red = toolbar, Green = fullscreen, Yellow = reload (F5), Blue = direct/pointer.
+        // Red = toolbar, Green = native player, Yellow = reload (F5), Blue = direct/pointer.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_PROG_RED -> {
@@ -2132,7 +2885,9 @@ class MainActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_GREEN -> {
-                    togglePageFullscreen()
+                    if (fullscreenView == null && !isAnyDialogShowing()) {
+                        if (player != null) closeNativePlayer() else openNativePlayer()
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_YELLOW -> {
@@ -2548,7 +3303,34 @@ class MainActivity : Activity() {
             setPageFullscreen(true)
             action = action.substring(3)
         }
+        var playerTarget = false
+        if (action.startsWith("player:")) {
+            playerTarget = true
+            action = action.substring(7)
+        }
+        if (playerTarget) {
+            val now = SystemClock.elapsedRealtime()
+            if (hasPlayableCapturedMedia()) {
+                val generation = nativeOpenGeneration
+                checkPageVideoState { state ->
+                    if (generation != nativeOpenGeneration || player != null ||
+                        nativePlayerOpening || isFinishing || isDestroyed
+                    ) return@checkPageVideoState
+                    if (isPageVideoReady(state)) {
+                        openNativePlayer()
+                    } else {
+                        scheduleAutoOpenNativePlayer(now)
+                        performNavActivationAction(action, true)
+                    }
+                }
+                return
+            }
+            scheduleAutoOpenNativePlayer(now)
+        }
+        performNavActivationAction(action, playerTarget)
+    }
 
+    private fun performNavActivationAction(action: String, playerTarget: Boolean) {
         when {
             action == "menu" -> showToolbar()
             action.startsWith("tap:") -> {
@@ -2560,27 +3342,109 @@ class MainActivity : Activity() {
                     tapWebView(fx * webView.width, fy * webView.height)
                 }
             }
+            action.startsWith("clicked") && playerTarget -> {
+                // The page click was executed in JS; wait for the stream request.
+            }
         }
+    }
+
+    private data class PageVideoState(val t: Double, val paused: Boolean)
+
+    private fun isPageVideoReady(state: PageVideoState?): Boolean =
+        state != null && state.t > 0.1
+
+    private fun parsePageVideoState(raw: String?): PageVideoState? {
+        return try {
+            var text = raw ?: "[]"
+            val parsed = JSONTokener(text).nextValue()
+            if (parsed is String) text = parsed
+            val arr = JSONArray(text)
+            var best: PageVideoState? = null
+            var bestScore = -1.0
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val t = obj.optDouble("t", -1.0)
+                if (!t.isFinite() || t < 0.0) continue
+                val visible = obj.optBoolean("visible", false)
+                val paused = obj.optBoolean("paused", true)
+                val area = obj.optDouble("area", 0.0).let { if (it.isFinite() && it > 0.0) it else 1.0 }
+                var score = area
+                if (visible) score *= 2.0
+                if (!paused) score *= 1.5
+                if (score > bestScore) {
+                    bestScore = score
+                    best = PageVideoState(t, paused)
+                }
+            }
+            best
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun checkPageVideoState(onResult: (PageVideoState?) -> Unit) {
+        val reqId = "v" + System.currentTimeMillis()
+        val startJs = "(function(){try{window.__couchStreamTimes=window.__couchStreamTimes||{};" +
+            "var id='" + reqId + "';window.__couchStreamTimes[id]=[];" +
+            "window.postMessage({__couchTimeQuery:id,pause:false},'*');return id;}catch(e){return '';}})()"
+        webView.evaluateJavascript(startJs) { _ ->
+            mainHandler.postDelayed({
+                if (isFinishing || isDestroyed) {
+                    onResult(null)
+                    return@postDelayed
+                }
+                val readJs = "(function(){try{var a=window.__couchStreamTimes&&window.__couchStreamTimes['" +
+                    reqId + "'];return JSON.stringify(a||[]);}catch(e){return '[]';}})()"
+                webView.evaluateJavascript(readJs) { raw ->
+                    onResult(parsePageVideoState(raw))
+                }
+            }, 140L)
+        }
+    }
+
+    private fun scheduleAutoOpenNativePlayer(startedAt: Long = SystemClock.elapsedRealtime()) {
+        val generation = ++nativeAutoOpenGeneration
+        var mediaWaitAttempts = 0
+        var videoWaitAttempts = 0
+        var checkInFlight = false
+        val check = object : Runnable {
+            override fun run() {
+                if (generation != nativeAutoOpenGeneration) return
+                if (player != null || nativePlayerOpening) return
+                val mediaRequested = lastMediaRequestAt.get() >= startedAt &&
+                    hasPlayableCapturedMedia()
+                if (!mediaRequested) {
+                    mediaWaitAttempts++
+                    if (mediaWaitAttempts < 60) {
+                        mainHandler.postDelayed(this, 250L)
+                    }
+                    return
+                }
+                if (checkInFlight) return
+                checkInFlight = true
+                checkPageVideoState { state ->
+                    checkInFlight = false
+                    if (generation != nativeAutoOpenGeneration || player != null ||
+                        nativePlayerOpening || isFinishing || isDestroyed
+                    ) return@checkPageVideoState
+                    // Wait until the page player has actually started and restored its
+                    // resume position; opening on the first manifest request loses the
+                    // site's saved timestamp and starts at 0:00.
+                    if (isPageVideoReady(state)) {
+                        openNativePlayer()
+                    } else {
+                        videoWaitAttempts++
+                        if (videoWaitAttempts < 60) {
+                            mainHandler.postDelayed(this, 250L)
+                        }
+                    }
+                }
+            }
+        }
+        mainHandler.postDelayed(check, 500L)
     }
 
     /** Toggles page fullscreen for a focused iframe/video (green color button). */
-    private fun togglePageFullscreen() {
-        if (fullscreenView != null || localPage != LocalPage.NONE) return
-        webView.evaluateJavascript(
-            "(function(){try{if(!window.__tvNav){" + NavScript.JS + "}" +
-                "return window.__tvNav ? window.__tvNav.toggleFullscreen() : 'none';" +
-                "}catch(e){return 'none';}})()"
-        ) { raw ->
-            val value = try {
-                JSONTokener(raw ?: "").nextValue() as? String
-            } catch (_: Exception) {
-                null
-            }
-            if (value == "on") setPageFullscreen(true)
-            else setPageFullscreen(false)
-        }
-    }
-
     /**
      * Sets page fullscreen state (large iframe/video filling the screen) and keeps focus
      * and control in sync. In page fullscreen in direct mode, the bridge handles focus/menu
@@ -2861,7 +3725,9 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
 
     private fun handleBack() {
+        if (player == null) cancelPendingNativeOpen(restorePage = true)
         when {
+            player != null -> closeNativePlayer()
             reorderActive -> cancelBookmarkReorder()
             fullscreenView != null -> exitFullscreen()
             toolbarVisible && urlEditing -> stopUrlEditing()
@@ -2901,8 +3767,17 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        webView.onResume()
-        webView.resumeTimers()
+        activityResumed = true
+        if (player == null) {
+            webView.onResume()
+            webView.resumeTimers()
+            if (undoTimePauseOnResume) {
+                undoTimePauseOnResume = false
+                sendUndoTimePause()
+            }
+        } else {
+            undoTimePauseOnResume = false
+        }
         resetNavQueue()
         applyImmersiveMode()
         syncOverlayVisibility()
@@ -2911,6 +3786,15 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        activityResumed = false
+        player?.pause()
+        if (player == null) {
+            val pendingQueryPausedPage = nativeTimeQueryPending
+            cancelPendingNativeOpen()
+            if (pendingQueryPausedPage) undoTimePauseOnResume = true
+        } else {
+            undoTimePauseOnResume = false
+        }
         if (localPage == LocalPage.NONE &&
             (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
         ) {
@@ -2938,11 +3822,23 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        nativeOpenGeneration++
+        nativeAutoOpenGeneration++
+        undoTimePauseOnResume = false
         mainHandler.removeCallbacksAndMessages(null)
+        playerControls.removeCallbacks(playerControlsHideRunnable)
+        mainHandler.removeCallbacks(playerProgressRunnable)
+        val exo = player
+        player = null
+        try {
+            playerTrackDialog?.dismiss()
+        } catch (_: Exception) {}
+        playerTrackDialog = null
+        try {
+            exo?.release()
+        } catch (_: Exception) {}
         shieldDialog?.dismiss()
         shieldDialog = null
-        avDialog?.dismiss()
-        avDialog = null
         updateDialog?.dismiss()
         updateDialog = null
         bookmarkDialog?.dismiss()
@@ -2999,6 +3895,7 @@ class MainActivity : Activity() {
         private const val SEARCH_PREFIX = "https://html.duckduckgo.com/html/?q="
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_LAST_PAGE_URL = "last_page_url"
+        private const val KEY_PLAYER_SPEED = "player_speed"
         private const val KEY_LAST_PAGE_SCROLL = "last_page_scroll"
 
         private const val CURSOR_IDLE_HIDE_MS = 2500L

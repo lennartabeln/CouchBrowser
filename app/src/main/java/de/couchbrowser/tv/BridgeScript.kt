@@ -25,6 +25,8 @@ internal object BridgeScript {
   var NO_FOCUS_MARKER = '$NO_FOCUS_MARKER';
   var RING_CLASS = '__couchFocus';
   var ringEl = null;
+  var queryPausedVideo = null;
+  var queryPausedWasPlaying = false;
 
   try {
     var st = document.createElement('style');
@@ -181,46 +183,6 @@ internal object BridgeScript {
 
   function toggleBest() {
     return toggleVideo(bestVideo());
-  }
-
-  function hasVisibleUnmuteOverlay() {
-    try {
-      var els = document.querySelectorAll('[role="button"],button,[onclick],[aria-label],[title]');
-      var vw = window.innerWidth || 1;
-      var vh = window.innerHeight || 1;
-      for (var i = 0; i < els.length; i++) {
-        var e = els[i];
-        if (!isVisible(e)) continue;
-        var r = e.getBoundingClientRect();
-        if (r.width < 8 || r.height < 8) continue;
-        if ((r.width * r.height) > vw * vh * 0.35) continue;
-        // Ignore controls in the bottom control bar.
-        if ((r.top + r.height / 2) > vh * 0.72) continue;
-        var aria = (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '');
-        var ownText = (e.textContent || '').trim();
-        if (ownText.length > 80) ownText = '';
-        var label = (aria + ' ' + ownText).toLowerCase();
-        if (/unmute|un-mute|entstumm|stummschaltung\s+aufheben|ton\s+(an|einschalten)|turn\s+on\s+sound|enable\s+sound|(click|tap)\s+(to|for)\s+(unmute|sound)|sound\s+on|son\s+activ|activar\s+sonido|attiva\s+l['\u2019]?audio|riattiva\s+l['\u2019]?audio/.test(label)) return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  // When a muted video is playing, a visible unmute affordance is shown, and
-  // the user presses OK without a focused control, unmute it instead of
-  // pausing (players often show an overlay such as "Click to Unmute" that is
-  // not reachable as a regular tab stop).
-  function unmuteBestIfNeeded() {
-    try {
-      var v = bestVideo();
-      if (!v) return false;
-      if (v.muted && !v.paused && !v.ended && hasVisibleUnmuteOverlay()) {
-        v.muted = false;
-        try { if (v.volume === 0) v.volume = 1; } catch (e) {}
-        return true;
-      }
-    } catch (e) {}
-    return false;
   }
 
   function seekLocal(delta) {
@@ -482,7 +444,6 @@ internal object BridgeScript {
     }
     if (cmd === 'toggle') {
       if (routeToChild(msg)) return;
-      if (unmuteBestIfNeeded()) return;
       if (toggleBest()) return;
       broadcast(msg);
       return;
@@ -490,6 +451,44 @@ internal object BridgeScript {
     if (cmd === 'seek') {
       if (routeToChild(msg)) return;
       if (seekLocal(Number(msg.delta) || 0)) return;
+      broadcast(msg);
+      return;
+    }
+    if (cmd === 'undoTimePause') {
+      try {
+        if (queryPausedVideo && queryPausedWasPlaying && queryPausedVideo.paused) {
+          var up = queryPausedVideo.play();
+          if (up && up.catch) up.catch(function () {});
+        }
+      } catch (eUndo) {}
+      queryPausedVideo = null;
+      queryPausedWasPlaying = false;
+      broadcast(msg);
+      return;
+    }
+    if (cmd === 'setTime') {
+      var target = Number(msg.time);
+      if (isFinite(target) && target >= 0) {
+        try {
+          var tv = bestVideo();
+          if (tv) {
+            var td = Number(tv.duration);
+            if (isFinite(td) && td > 0) target = Math.min(target, Math.max(0, td - 0.25));
+            tv.currentTime = target;
+            try { tv.dispatchEvent(new Event('timeupdate')); } catch (eTv) {}
+            if (msg.play === true) {
+              try {
+                var tp = tv.play();
+                if (tp && tp.catch) tp.catch(function () {});
+              } catch (ePlay) {}
+            } else if (msg.play === false) {
+              try { tv.pause(); } catch (ePause) {}
+            }
+          }
+        } catch (eTime) {}
+      }
+      queryPausedVideo = null;
+      queryPausedWasPlaying = false;
       broadcast(msg);
       return;
     }
@@ -819,6 +818,66 @@ internal object BridgeScript {
     if (d.__couchNavNoFocus !== undefined) {
       if (isTop && isDescendantFrameSource(ev.source)) {
         try { console.log(NO_FOCUS_MARKER); } catch (e) {}
+      }
+      return;
+    }
+    if (d.__couchTimeReply) {
+      var replyId = String(d.__couchTimeReply);
+      if (isTop) {
+        if (!isDescendantFrameSource(ev.source)) return;
+        if (window.__couchStreamTimes && window.__couchStreamTimes[replyId]) {
+          window.__couchStreamTimes[replyId].push(d);
+        }
+      } else {
+        if (!isDescendantFrameSource(ev.source)) return;
+        try { window.parent.postMessage(d, '*'); } catch (eTimeFwd) {}
+      }
+      return;
+    }
+    if (d.__couchTimeQuery) {
+      if (isTop) {
+        if (ev.source !== window) return;
+      } else {
+        if (ev.source !== window.parent) return;
+      }
+      var qid = String(d.__couchTimeQuery);
+      var qpause = !!d.pause;
+      try {
+        var qv = bestVideo();
+        if (qv) {
+          var qwasPaused = true;
+          try { qwasPaused = !!qv.paused; } catch (eTimeWasPaused) {}
+          if (qpause) {
+            try {
+              queryPausedVideo = qv;
+              queryPausedWasPlaying = !qwasPaused;
+            } catch (eTimeTrack) {}
+            try { qv.pause(); } catch (eTimePause) {}
+          }
+          var qt = Number(qv.currentTime) || 0;
+          var qd = Number(qv.duration) || 0;
+          var qr = null;
+          try { qr = qv.getBoundingClientRect(); } catch (eTimeRect) {}
+          var qrec = {
+            __couchTimeReply: qid,
+            t: qt,
+            d: qd,
+            paused: qwasPaused,
+            visible: isVisible(qv),
+            area: qr ? (qr.width * qr.height) : 0
+          };
+          if (isTop) {
+            if (!window.__couchStreamTimes) window.__couchStreamTimes = {};
+            if (!window.__couchStreamTimes[qid]) window.__couchStreamTimes[qid] = [];
+            window.__couchStreamTimes[qid].push(qrec);
+          } else {
+            try { window.parent.postMessage(qrec, '*'); } catch (eTimeReply) {}
+          }
+        }
+      } catch (eTimeOwn) {}
+      var qframes = childFrames();
+      for (var qi = 0; qi < qframes.length; qi++) {
+        try { qframes[qi].contentWindow.postMessage({ __couchTimeQuery: qid, pause: qpause }, '*'); } catch (eTimeChild) {}
       }
       return;
     }

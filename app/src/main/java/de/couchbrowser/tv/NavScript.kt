@@ -2102,8 +2102,9 @@ internal object NavScript {
     }
     var el = current;
     if (el === menuHost) return 'menu';
-    // Show large iframes/videos (e.g. player) full screen immediately on activation.
-    var enteredFs = false;
+    // Large iframes/videos (embedded players) are handed to the built-in native
+    // player by the app instead of entering the old browser page fullscreen.
+    var playerTarget = false;
     if (!fsEl && el && (el.tagName === 'IFRAME' || el.tagName === 'VIDEO')) {
       var fr = rectOf(el);
       var vw0 = window.innerWidth || 1;
@@ -2111,10 +2112,10 @@ internal object NavScript {
       if (fr) {
         var visArea = Math.max(0, Math.min(fr.right, vw0) - Math.max(fr.left, 0)) *
                       Math.max(0, Math.min(fr.bottom, vh0) - Math.max(fr.top, 0));
-        if (visArea >= vw0 * vh0 * 0.15) enteredFs = enterFullscreen(el);
+        if (visArea >= vw0 * vh0 * 0.15) playerTarget = true;
       }
     }
-    var prefix = enteredFs ? 'fs:' : '';
+    var prefix = playerTarget ? 'player:' : '';
     ensureVisible(el);
     var r = rectOf(el);
     if (!r) {
