@@ -76,4 +76,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
     implementation("androidx.media3:media3-exoplayer-dash:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
+    // Transitive dependency of media3; pin a patched version for the Guava
+    // CompactHashMap/CompactHashSet deserialization vulnerability.
+    implementation("com.google.guava:guava:33.7.2-android")
 }
