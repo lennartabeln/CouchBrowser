@@ -162,7 +162,29 @@ internal object NavScript {
     var out = [];
     try {
       var nodes = document.querySelectorAll(BASE);
-      for (var i = 0; i < nodes.length; i++) out.push(nodes[i]);
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        out.push(el);
+        // Some card layouts have an outer <a href> with a 0x0 box while the
+        // actual visible title/image is an absolutely positioned descendant.
+        // Expose that visible content as the focus/tap target so the card row
+        // stays reachable.
+        if (el.tagName === 'A' && el.getAttribute && el.getAttribute('href')) {
+          var ar = rectOf(el);
+          if (!ar || ar.width < 4 || ar.height < 4) {
+            try {
+              var descNodes = el.querySelectorAll('h1,h2,h3,h4,h5,h6,span,p,img');
+              for (var j = 0; j < descNodes.length; j++) {
+                var dr = rectOf(descNodes[j]);
+                if (dr && dr.width >= 4 && dr.height >= 4) {
+                  out.push(descNodes[j]);
+                  break;
+                }
+              }
+            } catch (eDesc) {}
+          }
+        }
+      }
     } catch (e) {}
     return out;
   }
@@ -245,7 +267,48 @@ internal object NavScript {
     return arr;
   }
 
-  function isElementAlive(el, r) {
+  function isNodeHiddenByStyle(node) {
+    if (!node) return false;
+    try {
+      var cs = styleOf(node);
+      if (cs) {
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
+        var op = parseFloat(cs.opacity);
+        if (!isNaN(op) && op < 0.05) return true;
+      }
+      if (node.inert) return true;
+      if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function makeHiddenLookup() {
+    if (typeof WeakMap !== 'function') return null;
+    var map = new WeakMap();
+    return function (node) {
+      if (!node) return false;
+      var cached = null;
+      try { cached = map.get(node); } catch (e) {}
+      if (cached !== undefined) return cached;
+      var hidden = isNodeHiddenByStyle(node);
+      try { map.set(node, hidden); } catch (e) {}
+      return hidden;
+    };
+  }
+
+  function hasHiddenAncestor(el, hiddenOf) {
+    var p = el ? el.parentElement : null;
+    var depth = 0;
+    while (p && p !== document.body && p !== document.documentElement && depth < 40) {
+      depth++;
+      var hidden = hiddenOf ? hiddenOf(p) : isNodeHiddenByStyle(p);
+      if (hidden) return true;
+      p = p.parentElement;
+    }
+    return false;
+  }
+
+  function isElementAlive(el, r, hiddenOf) {
     if (!isConn(el)) return false;
     if (el.disabled) return false;
     // Do not target overlays or ad/bait elements hidden by protection.
@@ -269,6 +332,7 @@ internal object NavScript {
       if (cl && /^rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)$/.test(cl)) return false;
     } catch (eClip) {}
     if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+    if (hasHiddenAncestor(el, hiddenOf)) return false;
     return true;
   }
 
@@ -354,6 +418,7 @@ internal object NavScript {
     var vh = window.innerHeight || 0;
     if (vw <= 0 || vh <= 0) return out;
     var clipOf = makeClipLookup();
+    var hiddenOf = makeHiddenLookup();
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       // Cheap geometry filter first; style/shield checks only for on-screen elements.
@@ -362,7 +427,7 @@ internal object NavScript {
       var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
       var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
       if (overlapW < 4 || overlapH < 4) continue;
-      if (!isElementAlive(el, r)) continue;
+      if (!isElementAlive(el, r, hiddenOf)) continue;
       if (isClippedByAncestor(el, r, clipOf)) continue;
       out.push({ el: el, r: r });
     }
@@ -1239,6 +1304,19 @@ internal object NavScript {
     return true;
   }
 
+  function isSwiperControl(el, car) {
+    return !!(el && car && car.kind === 'swiper' && car.el && car.el.contains &&
+      car.el.contains(el) && !carouselSlideOf(el));
+  }
+
+  function isFadeSwiper(car) {
+    try {
+      return !!(car && car.kind === 'swiper' && car.swiper && car.swiper.params &&
+        car.swiper.params.effect === 'fade');
+    } catch (e) {}
+    return false;
+  }
+
   /**
    * Finds the navigation context around the focused element.
    * - strict scopes (dialogs/menus) trap focus.
@@ -1261,7 +1339,14 @@ internal object NavScript {
         if (!loose) {
           var sw = swiperOf(node);
           if (sw) {
-            loose = { el: node, carousel: { el: node, kind: 'swiper', swiper: sw } };
+            if (carouselSlideOf(el)) {
+              loose = { el: node, carousel: { el: node, kind: 'swiper', swiper: sw } };
+            } else {
+              // Swiper controls (prev/next arrows, pagination bullets) live in
+              // the carousel container but must navigate spatially, not trap
+              // horizontal focus in slide switching.
+              loose = { el: node };
+            }
           } else if (isHorizontalContainer(node, list)) {
             loose = { el: node, carousel: { el: node, kind: 'scroll' } };
           } else if (isScrollableY(node) || isScrollableX(node)) {
@@ -1621,6 +1706,7 @@ internal object NavScript {
 
     if (dir === 'left' || dir === 'right') {
       var car = scope.carousel || findCarousel(current, list);
+      if (!scope.carousel && isSwiperControl(current, car)) car = null;
       if (car && moveCarousel(car, dir, current, list)) {
         var focusEl = current;
         if (!selectAfterCarouselMove(scope, dir, curInHeader, atTop, headerOf, focusEl)) {
@@ -1683,6 +1769,13 @@ internal object NavScript {
     if (!pool.length) return null;
     pool = filterCarouselCandidates(pool, null);
     if (!pool.length) return null;
+    if (car.kind === 'swiper') {
+      var slidePool = [];
+      for (var si = 0; si < pool.length; si++) {
+        if (carouselSlideOf(pool[si].el)) slidePool.push(pool[si]);
+      }
+      if (slidePool.length) pool = slidePool;
+    }
     var best = pool[0];
     for (var j = 1; j < pool.length; j++) {
       var c = pool[j];
@@ -1789,6 +1882,8 @@ internal object NavScript {
       best = chooseRowTarget(best, dir, list, currentEl) || best;
       var currentCar = currentEl ? findCarousel(currentEl, list) : null;
       var targetCar = findCarousel(best.el, list);
+      if (targetCar && isSwiperControl(best.el, targetCar)) targetCar = null;
+      if (targetCar && isFadeSwiper(targetCar)) targetCar = null;
       if (targetCar && (!currentCar || currentCar.el !== targetCar.el)) {
         var front = firstCandidateInCarousel(targetCar, list);
         if (front) { select(front.el); return true; }
@@ -2010,6 +2105,7 @@ internal object NavScript {
 
     // 4) Free spatial navigation on the page.
     var currentCar = (dir === 'up' || dir === 'down') ? findCarousel(current, list) : null;
+    if (isSwiperControl(current, currentCar)) currentCar = null;
     var others = [];
     for (var j = 0; j < list.length; j++) {
       if (list[j].el === current) continue;
