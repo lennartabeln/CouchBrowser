@@ -2182,6 +2182,15 @@ class MainActivity : Activity() {
         // focus is not in the bottom control bar.
         if (fullscreenView == null && pageFullscreen && navMode == NavMode.DIRECT) {
             when (event.keyCode) {
+                KeyEvent.KEYCODE_TAB -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val step = if (event.isShiftPressed) -1 else 1
+                        sendBridgeCommand("focusStep", dir = step, repeat = event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT,
@@ -2227,11 +2236,19 @@ class MainActivity : Activity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // Direct mode outside page fullscreen: D-pad moves from element to element
-        // (JS spatial navigation). In system fullscreen of a video, the pointer
-        // stays active instead.
+        // Direct mode outside page fullscreen: D-pad moves spatially from element
+        // to element (JS navigation); Tab walks the visible elements in reading order.
         if (fullscreenView == null && navMode == NavMode.DIRECT && !pageFullscreen) {
             when (event.keyCode) {
+                KeyEvent.KEYCODE_TAB -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val step = if (event.isShiftPressed) -1 else 1
+                        runNav("moveTab($step)", event.repeatCount > 0)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        clearPendingNavRepeat()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT,
