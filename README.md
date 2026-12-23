@@ -187,10 +187,11 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 ## Technical notes
 
 - Package `de.couchbrowser.tv`, `compileSdk 36`, `targetSdk 34` (Android 14 / TV 14),
-  `minSdk 23`; AGP 9.5.3 with built-in Kotlin (KGP 2.2.10), Gradle 9.7.1,
+  `minSdk 23`; AGP 9.6.0-rc01 with built-in Kotlin (KGP 2.2.10), Gradle 9.9.4,
   `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23) with
   `androidx.core:core:1.18.0` pinned explicitly (newer versions require compileSdk 37
-  or minSdk 24). Release builds use R8 minification and resource shrinking. Gradle parallel builds,
+  or minSdk 24) and `com.google.guava:guava:33.8.0-android` for the Media3 transitive
+  dependency. Release builds use R8 minification and resource shrinking. Gradle parallel builds,
   build cache, and configuration cache are enabled in `gradle.properties`.
 - The local pages (home, blocked, error) are loaded via `loadDataWithBaseURL`. Their
   buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` – there is no
