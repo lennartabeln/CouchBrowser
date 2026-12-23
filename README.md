@@ -192,8 +192,7 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 ## Technical notes
 
 - Package `de.couchbrowser.tv`, `compileSdk 36`, `targetSdk 34` (Android 14 / TV 14),
-  `minSdk 23`; AGP 9.5.3 (latest stable, Bouncy Castle forced to 1.86) with built-in
-  Kotlin (KGP 2.2.10), Gradle 9.9.4,
+  `minSdk 23`; AGP 9.7.0-alpha01 with built-in Kotlin (KGP 2.5.0), Gradle 9.9.4,
   `androidx.webkit:webkit:1.15.0` (last version supporting minSdk 23) with
   `androidx.core:core:1.18.0` pinned explicitly (newer versions require compileSdk 37
   or minSdk 24) and `com.google.guava:guava:33.8.0-android` for the Media3 transitive
