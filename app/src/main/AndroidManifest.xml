@@ -25,14 +25,13 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
 
-        <!-- Landscape is intentionally fixed for the TV app; enableOnBackInvokedCallback
-             only takes effect from API 33 and is ignored on older versions. -->
+        <!-- Landscape is intentionally fixed for the TV app. Legacy Back key events are
+             used so long-press Back menu open works on every Android TV version. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale"
             android:exported="true"
             android:hardwareAccelerated="true"
-            android:enableOnBackInvokedCallback="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             tools:ignore="DiscouragedApi"

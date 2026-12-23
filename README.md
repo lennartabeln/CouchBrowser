@@ -78,10 +78,16 @@ links. Only open websites for which you have permission to use them.
   size, and hands it to Android's package installer (including the "install unknown apps"
   permission flow on Android 8+). Automatic checks can be disabled in the update dialog;
   release notes are shown formatted in the dialog.
-- **Toolbar**: left group = Back, Forward, Reload, Home, direct/pointer mode switch;
-  address/search field; right group = bookmark, protection dialog, built-in player,
-  app update, Close. When focused, a tooltip below the toolbar shows the button's
-  function.
+- **Toolbar**: left group = Back, Forward, Reload, Home, History; address/search field;
+  right group = bookmark, protection dialog, direct/pointer mode switch, built-in
+  player, app update. When focused, a tooltip below the toolbar shows the button's
+  function. History persists all visited pages across app restarts, shows titles and
+  short URLs, filters them with a search field, opens an entry directly, and can be
+  cleared.
+  Open the toolbar with Menu/Search/Settings, the Red color button, or by holding Back
+  (short Back still navigates back; Back closes the toolbar). All color-button actions
+  are available in the toolbar: Reload (Yellow), direct/pointer mode (Blue), built-in
+  player (Green), and closing is Back/Menu/Red.
 - **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults for fresh
   installs; hold OK on a tile to open a submenu with Open, Move bookmark, and Delete
   bookmark. Move mode highlights the tile and lets you reposition it with the D-pad, save

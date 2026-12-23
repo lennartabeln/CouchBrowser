@@ -36,7 +36,7 @@ class CursorView @JvmOverloads constructor(
 
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.rgb(255, 179, 0)
+        color = Color.rgb(200, 85, 230)
     }
 
     init {

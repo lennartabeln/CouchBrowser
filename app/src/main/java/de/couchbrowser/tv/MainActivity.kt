@@ -21,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
 import android.provider.Settings
 import android.util.Base64
 import android.view.InputDevice
@@ -33,7 +35,6 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.window.OnBackInvokedDispatcher
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
@@ -55,6 +56,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -110,11 +112,11 @@ class MainActivity : Activity() {
     private lateinit var btnReload: ImageButton
     private lateinit var btnHome: ImageButton
     private lateinit var btnBookmark: ImageButton
+    private lateinit var btnHistory: ImageButton
     private lateinit var btnShield: ImageButton
     private lateinit var btnNativePlayer: ImageButton
     private lateinit var btnUpdate: ImageButton
     private lateinit var btnNav: ImageButton
-    private lateinit var btnClose: ImageButton
     private lateinit var cursorView: CursorView
     private lateinit var playerView: PlayerView
     private lateinit var playerControls: LinearLayout
@@ -158,6 +160,7 @@ class MainActivity : Activity() {
 
     private lateinit var blocker: AdBlocker
     private lateinit var bookmarks: BookmarkStore
+    private lateinit var historyStore: HistoryStore
     private lateinit var updater: AppUpdater
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cursorAutoHideRunnable: Runnable = Runnable {
@@ -204,6 +207,7 @@ class MainActivity : Activity() {
     private var shieldDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
     private var bookmarkDialog: AlertDialog? = null
+    private var historyDialog: AlertDialog? = null
     private var updateStatusText: TextView? = null
     private var updateDetailsText: TextView? = null
     private var updateDetailsScroll: android.widget.ScrollView? = null
@@ -246,6 +250,18 @@ class MainActivity : Activity() {
     private var urlEditing = false
     private var urlEditKeyUpPending = false
     private var urlKeyListener: android.text.method.KeyListener? = null
+    private var backLongPressFired = false
+    private var backLongPressTracking = false
+    private fun canLongPressOpenToolbar(): Boolean =
+        !toolbarVisible && fullscreenView == null && !urlEditing &&
+            !isAnyDialogShowing() && !reorderActive && player == null
+
+    private val backLongPressRunnable = Runnable {
+        if (canLongPressOpenToolbar()) {
+            backLongPressFired = true
+            showToolbar()
+        }
+    }
 
     private enum class LocalPage { NONE, HOME, BLOCKED, ERROR }
 
@@ -256,6 +272,7 @@ class MainActivity : Activity() {
 
         blocker = AdBlocker(this)
         bookmarks = BookmarkStore(this)
+        historyStore = HistoryStore(this)
         updater = AppUpdater(this)
         navMode = if (
             getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -279,12 +296,12 @@ class MainActivity : Activity() {
         btnReload = findViewById(R.id.btnReload)
         btnHome = findViewById(R.id.btnHome)
         btnBookmark = findViewById(R.id.btnBookmark)
+        btnHistory = findViewById(R.id.btnHistory)
         btnShield = findViewById(R.id.btnShield)
         btnNativePlayer = findViewById(R.id.btnNative)
         btnUpdate = findViewById(R.id.btnUpdate)
         updateBadge = findViewById(R.id.updateBadge)
         btnNav = findViewById(R.id.btnNav)
-        btnClose = findViewById(R.id.btnClose)
         cursorView = findViewById(R.id.cursor)
         playerView = findViewById(R.id.playerView)
         playerControls = findViewById(R.id.playerControls)
@@ -309,14 +326,6 @@ class MainActivity : Activity() {
 
         configureWebView()
         wireToolbar()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT
-            ) {
-                handleBack()
-            }
-        }
 
         syncOverlayVisibility()
 
@@ -495,6 +504,11 @@ class MainActivity : Activity() {
             }
             currentUrl = finishedUrl
             localPage = classify(finishedUrl)
+            if (localPage == LocalPage.NONE &&
+                (finishedUrl.startsWith("http://") || finishedUrl.startsWith("https://"))
+            ) {
+                historyStore.record(view.title, finishedUrl)
+            }
             if (localPage == LocalPage.HOME) {
                 // The home page is always the anchor of the history.
                 webView.clearHistory()
@@ -534,6 +548,7 @@ class MainActivity : Activity() {
                 if (localPage == LocalPage.NONE &&
                     (url.startsWith("http://") || url.startsWith("https://"))
                 ) {
+                    historyStore.record(view.title, url)
                     val restore = pendingScrollRestoreUrl
                     if (restore != null && samePageUrl(url, restore)) {
                         // Keep the saved scroll position while restoring the last page.
@@ -1036,7 +1051,7 @@ class MainActivity : Activity() {
         addAction(getString(R.string.bookmark_menu_move), true) { startBookmarkReorder(url) }
         addAction(getString(R.string.bookmark_menu_delete), true) { removeBookmarkByUrl(url) }
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
             .setTitle(R.string.bookmark_menu_title)
             .setView(container)
             .setNegativeButton(R.string.shield_close, null)
@@ -1204,11 +1219,11 @@ class MainActivity : Activity() {
         btnReload.setOnClickListener { reloadCurrentPage() }
         btnHome.setOnClickListener { loadHome() }
         btnBookmark.setOnClickListener { toggleBookmark() }
+        btnHistory.setOnClickListener { showHistoryDialog() }
         btnShield.setOnClickListener { showShieldDialog() }
         btnNativePlayer.setOnClickListener { openNativePlayer() }
         btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
         btnNav.setOnClickListener { toggleNavMode() }
-        btnClose.setOnClickListener { hideToolbar() }
 
         // View mode: address field is not editable so neither keyboard nor cursor
         // appears while it is only reached with the arrow keys.
@@ -1378,11 +1393,14 @@ class MainActivity : Activity() {
 
     private fun updateToolbar(forceUrl: Boolean) {
         val canGoBack = webView.canGoBack() || localPage != LocalPage.HOME
-        val canGoForward = webView.canGoForward()
         btnBack.isEnabled = canGoBack
         btnBack.alpha = if (canGoBack) 1f else 0.35f
+        val canGoForward = webView.canGoForward()
         btnForward.isEnabled = canGoForward
         btnForward.alpha = if (canGoForward) 1f else 0.35f
+        val hasHistory = !historyStore.isEmpty()
+        btnHistory.isEnabled = hasHistory
+        btnHistory.alpha = if (hasHistory) 1f else 0.35f
 
         val isWebPage = localPage == LocalPage.NONE &&
             (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
@@ -1427,7 +1445,9 @@ class MainActivity : Activity() {
 
     private fun isAnyDialogShowing(): Boolean =
         shieldDialog?.isShowing == true ||
-            updateDialog?.isShowing == true || bookmarkDialog?.isShowing == true
+            updateDialog?.isShowing == true ||
+            bookmarkDialog?.isShowing == true ||
+            historyDialog?.isShowing == true
 
     private fun fullscreenVideoActive(): Boolean =
         fullscreenView != null || pageFullscreen || player != null
@@ -1474,6 +1494,132 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------
     // Protection dialog
     // ---------------------------------------------------------------------------------------
+
+    private fun historyEntryLabel(entry: HistoryEntry, current: Boolean): String {
+        val title = entry.title.trim()
+        val host = try { Uri.parse(entry.url).host.orEmpty() } catch (_: Exception) { "" }
+        val path = try { Uri.parse(entry.url).path?.takeIf { it != "/" }.orEmpty() } catch (_: Exception) { "" }
+        val compactUrl = if (host.isNotBlank()) host + path else entry.url
+        var label = if (title.isNotEmpty() && title != entry.url) "$title — $compactUrl" else compactUrl
+        if (label.length > 90) label = label.take(87) + "…"
+        return if (current) "▶ $label" else label
+    }
+
+    private fun showHistoryDialog() {
+        val entries = historyStore.all()
+        if (entries.isEmpty()) {
+            toast(getString(R.string.history_empty))
+            return
+        }
+        val pad = dp(16f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(4f).toInt(), pad, 0)
+        }
+        val searchInput = EditText(this).apply {
+            hint = getString(R.string.history_search_hint)
+            textSize = 18f
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#8A9AAE"))
+            setBackgroundResource(R.drawable.tool_input_bg)
+            setPadding(dp(16f).toInt(), 0, dp(16f).toInt(), 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+        }
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(listContainer)
+        }
+        container.addView(searchInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(52f).toInt()
+        ).apply { bottomMargin = dp(10f).toInt() })
+        container.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(280f).toInt()
+        ))
+
+        var firstRow: TextView? = null
+        fun renderRows(query: String) {
+            listContainer.removeAllViews()
+            firstRow = null
+            val q = query.trim().lowercase()
+            val filtered = if (q.isEmpty()) {
+                entries
+            } else {
+                entries.filter {
+                    it.title.lowercase().contains(q) || it.url.lowercase().contains(q)
+                }
+            }
+            if (filtered.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = getString(R.string.history_no_results)
+                    textSize = 16f
+                    setTextColor(Color.parseColor("#9FB0C3"))
+                    setPadding(dp(8f).toInt(), dp(12f).toInt(), dp(8f).toInt(), dp(12f).toInt())
+                }
+                listContainer.addView(empty, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+                return
+            }
+            for (entry in filtered) {
+                val row = TextView(this).apply {
+                    text = historyEntryLabel(entry, samePageUrl(entry.url, currentUrl))
+                    textSize = 17f
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isFocusable = true
+                    isClickable = true
+                    setTextColor(resources.getColorStateList(R.color.tool_text_color, theme))
+                    setBackgroundResource(R.drawable.tool_button_bg)
+                    setPadding(dp(16f).toInt(), dp(10f).toInt(), dp(16f).toInt(), dp(10f).toInt())
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setOnClickListener {
+                        historyDialog?.dismiss()
+                        hideToolbar()
+                        loadPage(entry.url)
+                    }
+                }
+                listContainer.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6f).toInt() })
+                if (firstRow == null) firstRow = row
+            }
+        }
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                renderRows(s?.toString().orEmpty())
+            }
+        })
+        renderRows("")
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
+            .setTitle(R.string.history_title)
+            .setView(container)
+            .setNeutralButton(R.string.history_clear) { _, _ ->
+                historyStore.clear()
+                updateToolbar(forceUrl = false)
+                toast(getString(R.string.history_cleared))
+            }
+            .setNegativeButton(R.string.shield_close, null)
+            .create()
+        historyDialog = dialog
+        dialog.setOnDismissListener { historyDialog = null }
+        dialog.setOnShowListener {
+            dialog.window?.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            )
+            firstRow?.requestFocus()
+        }
+        dialog.show()
+    }
 
     private fun showShieldDialog() {
         if (isAnyDialogShowing()) return
@@ -1535,7 +1681,7 @@ class MainActivity : Activity() {
             refreshInfo()
         }
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
             .setTitle(R.string.shield_title)
             .setView(container)
             .setPositiveButton(R.string.shield_close, null)
@@ -1724,7 +1870,7 @@ class MainActivity : Activity() {
         container.addView(action, actionParams)
         container.addView(detailsScroll)
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
             .setTitle(R.string.update_title)
             .setView(container)
             .setNegativeButton(R.string.shield_close, null)
@@ -2466,7 +2612,7 @@ class MainActivity : Activity() {
         }.toTypedArray()
         val current = exo.playbackParameters.speed
         val selected = speeds.indices.minByOrNull { kotlin.math.abs(speeds[it] - current) } ?: 2
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
             .setTitle(R.string.player_speed_title)
             .setSingleChoiceItems(labels, selected) { d, which ->
                 savePlayerSpeed(speeds[which])
@@ -2515,7 +2661,7 @@ class MainActivity : Activity() {
         }
         val titleRes = if (type == C.TRACK_TYPE_AUDIO) R.string.player_audio_title
             else R.string.player_subtitles_title
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
             .setTitle(titleRes)
             .setSingleChoiceItems(labels.toTypedArray(), selected) { d, which ->
                 val exoNow = player
@@ -3021,8 +3167,8 @@ class MainActivity : Activity() {
 
     private fun setupToolbarTooltips() {
         val buttons = listOf(
-            btnBack, btnForward, btnReload, btnHome, btnBookmark,
-            btnShield, btnNativePlayer, btnUpdate, btnNav, btnClose
+            btnBack, btnForward, btnHistory, btnReload, btnHome, btnBookmark,
+            btnShield, btnNativePlayer, btnUpdate, btnNav
         )
         for (button in buttons) {
             button.setOnFocusChangeListener { view, hasFocus ->
@@ -3042,6 +3188,7 @@ class MainActivity : Activity() {
             R.id.btnReload -> getString(R.string.tip_reload)
             R.id.btnHome -> getString(R.string.tip_home)
             R.id.urlInput -> getString(if (urlEditing) R.string.tip_url_edit else R.string.tip_url)
+            R.id.btnHistory -> getString(R.string.tip_history)
             R.id.btnBookmark -> {
                 val marked = localPage == LocalPage.NONE && bookmarks.contains(currentUrl)
                 getString(if (marked) R.string.tip_bookmark_remove else R.string.tip_bookmark_add)
@@ -3052,7 +3199,6 @@ class MainActivity : Activity() {
             R.id.btnNav -> getString(
                 if (navMode == NavMode.DIRECT) R.string.tip_nav_direct else R.string.tip_nav_pointer
             )
-            R.id.btnClose -> getString(R.string.tip_close)
             else -> view.contentDescription?.toString().orEmpty()
         }
     }
@@ -3171,14 +3317,51 @@ class MainActivity : Activity() {
             }
         }
 
-        // Menu/Search button always opens the toolbar.
-        if (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+        // Menu/Search/Settings button always opens the toolbar.
+        if (event.keyCode == KeyEvent.KEYCODE_MENU ||
+            event.keyCode == KeyEvent.KEYCODE_SEARCH ||
+            event.keyCode == KeyEvent.KEYCODE_SETTINGS
+        ) {
             if (event.action == KeyEvent.ACTION_UP) {
                 if (fullscreenView == null && !isAnyDialogShowing()) {
                     if (toolbarVisible) hideToolbar() else showToolbar()
                 }
             }
             return true
+        }
+
+        // Every Android TV remote has Back: holding it opens the toolbar on
+        // remotes without Menu/Search or color buttons. A short press still
+        // performs the normal Back action.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0 && canLongPressOpenToolbar()) {
+                    backLongPressTracking = true
+                    backLongPressFired = false
+                    mainHandler.removeCallbacks(backLongPressRunnable)
+                    mainHandler.postDelayed(backLongPressRunnable, BACK_LONG_PRESS_MS)
+                    return true
+                }
+                if (backLongPressTracking) return true
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                if (backLongPressTracking) {
+                    mainHandler.removeCallbacks(backLongPressRunnable)
+                    val wasLong = backLongPressFired
+                    backLongPressTracking = false
+                    backLongPressFired = false
+                    if (wasLong) {
+                        if (!toolbarVisible) showToolbar()
+                    } else {
+                        handleBack()
+                    }
+                    return true
+                }
+            } else if (backLongPressTracking) {
+                mainHandler.removeCallbacks(backLongPressRunnable)
+                backLongPressTracking = false
+                backLongPressFired = false
+                return true
+            }
         }
 
         // In the toolbar, normal focus navigation takes over.
@@ -4017,6 +4200,9 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         activityResumed = false
+        mainHandler.removeCallbacks(backLongPressRunnable)
+        backLongPressFired = false
+        backLongPressTracking = false
         player?.pause()
         if (player == null) {
             val pendingQueryPausedPage = nativeTimeQueryPending
@@ -4073,6 +4259,8 @@ class MainActivity : Activity() {
         updateDialog = null
         bookmarkDialog?.dismiss()
         bookmarkDialog = null
+        historyDialog?.dismiss()
+        historyDialog = null
         try {
             root.removeView(webView)
             webView.stopLoading()
@@ -4131,6 +4319,7 @@ class MainActivity : Activity() {
         private const val CURSOR_IDLE_HIDE_MS = 2500L
         private const val DISABLED_CONTROL_ALPHA = 0.35f
         private const val BOOKMARK_LONG_PRESS_MS = 450L
+        private const val BACK_LONG_PRESS_MS = 350L
         private const val UNDO_TIMEOUT_MS = 7000L
         private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
@@ -4144,7 +4333,7 @@ class MainActivity : Activity() {
             Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", Base64.DEFAULT)
         private val IPV4_WITH_OPTIONAL_PORT =
             Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d{1,5})?$")
-        private val ACCENT_COLOR = Color.rgb(255, 179, 0)
+        private val ACCENT_COLOR = Color.rgb(200, 85, 230)
 
         /**
          * Injected before every page script (if supported by the WebView version):

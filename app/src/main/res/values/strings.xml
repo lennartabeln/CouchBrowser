@@ -7,10 +7,10 @@
     <string name="cd_reload">Reload</string>
     <string name="cd_home">Home</string>
     <string name="cd_bookmark_add">Save as bookmark</string>
+    <string name="cd_history">History</string>
     <string name="cd_bookmark_remove">Remove bookmark</string>
     <string name="cd_shield">Ad and popup blocker</string>
     <string name="cd_native_player">Play video in built-in player</string>
-    <string name="cd_close">Close menu</string>
     <string name="url_hint">Address or search term</string>
     <string name="tip_back">Back to previous page</string>
     <string name="tip_forward">Forward to next page</string>
@@ -19,6 +19,7 @@
     <string name="tip_url">Address or search term – OK to edit</string>
     <string name="tip_url_edit">Enter address – Enter loads the page</string>
     <string name="tip_bookmark_add">Save as bookmark</string>
+    <string name="tip_history">Browsing history</string>
     <string name="tip_bookmark_remove">Remove bookmark</string>
     <string name="tip_shield">Ad and popup blocker</string>
     <string name="tip_native_player">Play video in built-in player</string>
@@ -41,7 +42,6 @@
     <string name="tip_nav_pointer">Control: Pointer – OK switches to direct</string>
     <string name="cd_update">App update</string>
     <string name="tip_update">App update – check for a newer version</string>
-    <string name="tip_close">Close toolbar</string>
 
     <string name="shield_title">Ad &amp; Popup Blocker</string>
     <string name="shield_block_ads">Block ad and tracking domains</string>
@@ -87,6 +87,12 @@
     <string name="update_verified_opening">Update verified (SHA-256). Opening installer…</string>
     <string name="update_auto_check">Check for updates automatically</string>
 
+    <string name="history_title">History</string>
+    <string name="history_empty">No browsing history yet</string>
+    <string name="history_clear">Clear history</string>
+    <string name="history_cleared">History cleared</string>
+    <string name="history_search_hint">Search history</string>
+    <string name="history_no_results">No matching history entries</string>
     <string name="bookmark_saved">Bookmark saved</string>
     <string name="bookmark_removed">Bookmark removed</string>
     <string name="bookmark_restored">Bookmark restored</string>

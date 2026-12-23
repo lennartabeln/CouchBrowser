@@ -49,7 +49,7 @@
                 android:id="@+id/btnBack"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_back"
                 android:focusable="true"
@@ -62,7 +62,7 @@
                 android:id="@+id/btnForward"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_forward"
                 android:focusable="true"
@@ -71,11 +71,13 @@
                 android:src="@drawable/ic_forward"
                 android:tint="@color/tool_icon_tint" />
 
+
+
             <ImageButton
                 android:id="@+id/btnReload"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_reload"
                 android:focusable="true"
@@ -88,7 +90,7 @@
                 android:id="@+id/btnHome"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_home"
                 android:focusable="true"
@@ -97,24 +99,25 @@
                 android:src="@drawable/ic_home"
                 android:tint="@color/tool_icon_tint" />
 
+
             <ImageButton
-                android:id="@+id/btnNav"
+                android:id="@+id/btnHistory"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
-                android:contentDescription="@string/cd_nav_direct"
+                android:contentDescription="@string/cd_history"
                 android:focusable="true"
                 android:padding="15dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/ic_nav_direct"
+                android:src="@drawable/ic_history"
                 android:tint="@color/tool_icon_tint" />
 
             <EditText
                 android:id="@+id/urlInput"
                 android:layout_width="0dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/tool_input_bg"
                 android:focusable="true"
@@ -136,7 +139,7 @@
                 android:id="@+id/btnBookmark"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_bookmark_add"
                 android:focusable="true"
@@ -149,7 +152,7 @@
                 android:id="@+id/btnShield"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_shield"
                 android:focusable="true"
@@ -159,10 +162,23 @@
                 android:tint="@color/tool_icon_tint" />
 
             <ImageButton
+                android:id="@+id/btnNav"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/tool_button_bg"
+                android:contentDescription="@string/cd_nav_direct"
+                android:focusable="true"
+                android:padding="15dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nav_direct"
+                android:tint="@color/tool_icon_tint" />
+
+            <ImageButton
                 android:id="@+id/btnNative"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/tool_button_bg"
                 android:contentDescription="@string/cd_native_player"
                 android:focusable="true"
@@ -174,7 +190,7 @@
             <FrameLayout
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:layout_marginEnd="8dp">
+                android:layout_marginEnd="4dp">
 
                 <ImageButton
                     android:id="@+id/btnUpdate"
@@ -200,17 +216,6 @@
                     android:visibility="gone" />
             </FrameLayout>
 
-            <ImageButton
-                android:id="@+id/btnClose"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:background="@drawable/tool_button_bg"
-                android:contentDescription="@string/cd_close"
-                android:focusable="true"
-                android:padding="15dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_close"
-                android:tint="@color/tool_icon_tint" />
         </LinearLayout>
 
         <TextView
