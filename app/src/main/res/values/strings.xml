@@ -14,7 +14,7 @@
     <string name="url_hint">Address or search term</string>
     <string name="tip_back">Back to previous page</string>
     <string name="tip_forward">Forward to next page</string>
-    <string name="tip_reload">Reload page (Green button / F5)</string>
+    <string name="tip_reload">Reload page (Green button)</string>
     <string name="tip_home">Open home page</string>
     <string name="tip_url">Address or search term – OK to edit</string>
     <string name="tip_url_edit">Enter address – Enter loads the page</string>
@@ -22,8 +22,8 @@
     <string name="tip_history">Browsing history</string>
     <string name="tip_bookmark_remove">Remove bookmark</string>
     <string name="tip_shield">Ad and popup blocker</string>
-    <string name="tip_native_player">Play video in built-in player</string>
-    <string name="tip_nav_direct">Control: Direct (D-pad) – OK switches to pointer</string>
+    <string name="tip_native_player">Play video in built-in player (Blue button)</string>
+    <string name="tip_nav_direct">Control: Direct (D-pad) – OK switches to pointer (Yellow button)</string>
     <string name="native_player_not_found">No playable video URL found</string>
     <string name="native_player_error">Playback failed</string>
     <string name="native_player_no_tracks">No selectable tracks available</string>
@@ -39,7 +39,7 @@
     <string name="player_error_message">Playback failed. Check your connection or try again.</string>
     <string name="player_audio_title">Audio / Language</string>
     <string name="player_subtitles_title">Subtitles</string>
-    <string name="tip_nav_pointer">Control: Pointer – OK switches to direct</string>
+    <string name="tip_nav_pointer">Control: Pointer – OK switches to direct (Yellow button)</string>
     <string name="cd_update">App update</string>
     <string name="tip_update">App update – check for a newer version</string>
 
