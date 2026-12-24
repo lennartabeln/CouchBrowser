@@ -1,15 +1,75 @@
 package de.couchbrowser.tv
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 data class HistoryEntry(
     val title: String,
     val url: String,
     val visitedAt: Long
 )
+
+/** Pure history rules (recording, filtering, labels) used by [HistoryStore] and the UI. */
+internal object HistoryPolicy {
+    const val MAX_ENTRIES = 500
+
+    fun cleanUrl(url: String): String? {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return null
+        if (clean.startsWith("https://couchbrowser.local") ||
+            clean.startsWith("http://couchbrowser.local")
+        ) return null
+        return clean
+    }
+
+    fun cleanTitle(title: String?, url: String): String {
+        val normalized = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        if (normalized.isNotEmpty()) return normalized.take(120)
+        val host = try { URI(url).host?.removePrefix("www.") } catch (_: Exception) { null }
+        return host?.takeIf { it.isNotEmpty() } ?: url.take(120)
+    }
+
+    fun record(entries: MutableList<HistoryEntry>, title: String?, url: String, now: Long) {
+        val cleanUrl = cleanUrl(url) ?: return
+        val cleanTitle = cleanTitle(title, cleanUrl)
+        val fallbackTitle = cleanTitle(null, cleanUrl)
+        val top = entries.firstOrNull()
+        if (top != null && top.url == cleanUrl) {
+            entries[0] = HistoryEntry(
+                title = if (cleanTitle != fallbackTitle) cleanTitle else top.title,
+                url = cleanUrl,
+                visitedAt = now
+            )
+            return
+        }
+        entries.add(0, HistoryEntry(cleanTitle, cleanUrl, now))
+        while (entries.size > MAX_ENTRIES) entries.removeAt(entries.lastIndex)
+    }
+
+    fun filter(entries: List<HistoryEntry>, query: String): List<HistoryEntry> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return entries
+        return entries.filter {
+            it.title.lowercase().contains(q) || it.url.lowercase().contains(q)
+        }
+    }
+
+    fun label(entry: HistoryEntry, currentUrl: String?): String {
+        val title = entry.title.trim()
+        val host = try { URI(entry.url).host.orEmpty() } catch (_: Exception) { "" }
+        val path = try { URI(entry.url).path?.takeIf { it != "/" }.orEmpty() } catch (_: Exception) { "" }
+        val compactUrl = if (host.isNotBlank()) host + path else entry.url
+        var label = if (title.isNotEmpty() && title != entry.url) "$title — $compactUrl" else compactUrl
+        if (label.length > 90) label = label.take(87) + "…"
+        return if (currentUrl != null && sameUrl(entry.url, currentUrl)) "▶ $label" else label
+    }
+
+    private fun sameUrl(a: String, b: String): Boolean =
+        a.trim().substringBefore('#').trimEnd('/')
+            .equals(b.trim().substringBefore('#').trimEnd('/'), ignoreCase = true)
+}
 
 /** Persists browsing history across app restarts as JSON in SharedPreferences. */
 class HistoryStore(context: Context) {
@@ -27,39 +87,14 @@ class HistoryStore(context: Context) {
 
     /** Records a visited page; consecutive visits of the same URL update the entry. */
     fun record(title: String?, url: String, now: Long = System.currentTimeMillis()) {
-        val cleanUrl = url.trim()
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return
-        if (cleanUrl.startsWith("https://couchbrowser.local") ||
-            cleanUrl.startsWith("http://couchbrowser.local")
-        ) return
-        val cleanTitle = cleanTitle(title, cleanUrl)
-        val top = entries.firstOrNull()
-        if (top != null && top.url == cleanUrl) {
-            entries[0] = HistoryEntry(
-                title = if (cleanTitle != cleanTitle(cleanUrl, cleanUrl)) cleanTitle else top.title,
-                url = cleanUrl,
-                visitedAt = now
-            )
-            persist()
-            return
-        }
-        entries.add(0, HistoryEntry(cleanTitle, cleanUrl, now))
-        if (entries.size > MAX_ENTRIES) {
-            while (entries.size > MAX_ENTRIES) entries.removeAt(entries.lastIndex)
-        }
-        persist()
+        val before = entries.size
+        HistoryPolicy.record(entries, title, url, now)
+        if (entries.size != before || HistoryPolicy.cleanUrl(url) != null) persist()
     }
 
     fun clear() {
         entries.clear()
         persist()
-    }
-
-    private fun cleanTitle(title: String?, url: String): String {
-        val normalized = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-        if (normalized.isNotEmpty()) return normalized.take(120)
-        val host = try { Uri.parse(url).host?.removePrefix("www.") } catch (_: Exception) { null }
-        return host?.takeIf { it.isNotEmpty() } ?: url.take(120)
     }
 
     private fun load() {
@@ -94,6 +129,5 @@ class HistoryStore(context: Context) {
 
     companion object {
         private const val KEY_ITEMS = "items"
-        private const val MAX_ENTRIES = 500
     }
 }

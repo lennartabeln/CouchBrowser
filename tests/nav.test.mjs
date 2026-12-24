@@ -140,3 +140,24 @@ test('Right at the last visible carousel card keeps focus in the row', () => {
     window.close();
   }
 });
+
+test('startup direct focus blurs an input so the keyboard does not open', () => {
+  const window = createEnv(`
+    <form>
+      <input id="q" data-tv-first-focus="1">
+      <button class="open" type="submit">Open</button>
+    </form>
+  `);
+  try {
+    setRect(window, '#q', 20, 20, 300, 52);
+    setRect(window, '.open', 340, 20, 100, 52);
+    const input = window.document.getElementById('q');
+    input.focus();
+    assert.equal(window.document.activeElement, input);
+    window.__tvNav.setMode('direct', true);
+    assert.notEqual(window.document.activeElement, input);
+    assert.equal(window.document.querySelector('.__tv_focus_ring')?.id, 'q');
+  } finally {
+    window.close();
+  }
+});

@@ -57,6 +57,7 @@ android {
     }
 
     lint {
+        warningsAsErrors = true
         // Project policy: targetSdk 34 intentionally targets Android TV 14 / Google TV 14.
         disable += "OldTargetApi"
         // Gradle wrapper is kept compatible with the pinned AGP version.

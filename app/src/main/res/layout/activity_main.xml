@@ -307,6 +307,7 @@
 
             <Button
                 android:id="@+id/btnPlayerRetry"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginEnd="10dp"
@@ -323,6 +324,7 @@
 
             <Button
                 android:id="@+id/btnPlayerErrorClose"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:background="@drawable/player_button_bg"
@@ -402,7 +404,7 @@
                 android:layout_marginEnd="12dp"
                 android:fontFamily="sans-serif-medium"
                 android:minWidth="48dp"
-                android:text="0:00"
+                android:text="@string/player_time_initial"
                 android:textColor="#E8EAF6"
                 android:textSize="14sp" />
 
@@ -425,7 +427,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:gravity="end"
                 android:minWidth="48dp"
-                android:text="0:00"
+                android:text="@string/player_time_initial"
                 android:textColor="#E8EAF6"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -440,6 +442,7 @@
 
             <Button
                 android:id="@+id/btnPlayerPlay"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginEnd="8dp"
@@ -458,6 +461,7 @@
 
             <Button
                 android:id="@+id/btnPlayerSpeed"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginEnd="8dp"
@@ -474,6 +478,7 @@
 
             <Button
                 android:id="@+id/btnPlayerAudio"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginEnd="8dp"
@@ -490,6 +495,7 @@
 
             <Button
                 android:id="@+id/btnPlayerSubtitles"
+                tools:ignore="ButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
                 android:layout_marginEnd="8dp"

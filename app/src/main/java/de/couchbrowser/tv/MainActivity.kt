@@ -1525,16 +1525,6 @@ class MainActivity : Activity() {
     // Protection dialog
     // ---------------------------------------------------------------------------------------
 
-    private fun historyEntryLabel(entry: HistoryEntry, current: Boolean): String {
-        val title = entry.title.trim()
-        val host = try { Uri.parse(entry.url).host.orEmpty() } catch (_: Exception) { "" }
-        val path = try { Uri.parse(entry.url).path?.takeIf { it != "/" }.orEmpty() } catch (_: Exception) { "" }
-        val compactUrl = if (host.isNotBlank()) host + path else entry.url
-        var label = if (title.isNotEmpty() && title != entry.url) "$title — $compactUrl" else compactUrl
-        if (label.length > 90) label = label.take(87) + "…"
-        return if (current) "▶ $label" else label
-    }
-
     private fun showHistoryDialog() {
         val entries = historyStore.all()
         if (entries.isEmpty()) {
@@ -1579,13 +1569,7 @@ class MainActivity : Activity() {
             listContainer.removeAllViews()
             firstRow = null
             val q = query.trim().lowercase()
-            val filtered = if (q.isEmpty()) {
-                entries
-            } else {
-                entries.filter {
-                    it.title.lowercase().contains(q) || it.url.lowercase().contains(q)
-                }
-            }
+            val filtered = HistoryPolicy.filter(entries, q)
             if (filtered.isEmpty()) {
                 val empty = TextView(this).apply {
                     text = getString(R.string.history_no_results)
@@ -1600,7 +1584,7 @@ class MainActivity : Activity() {
             }
             for (entry in filtered) {
                 val row = TextView(this).apply {
-                    text = historyEntryLabel(entry, samePageUrl(entry.url, currentUrl))
+                    text = HistoryPolicy.label(entry, currentUrl)
                     textSize = 17f
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     isFocusable = true
@@ -1687,6 +1671,15 @@ class MainActivity : Activity() {
             )
         )
 
+        val resetButton = makeDialogButton(getString(R.string.shield_reset_counter))
+        container.addView(
+            resetButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(52f).toInt()
+            ).apply { topMargin = dp(8f).toInt() }
+        )
+
         val source = TextView(this).apply {
             text = getString(R.string.shield_rules_source)
             textSize = 13f
@@ -1717,6 +1710,18 @@ class MainActivity : Activity() {
             .setView(container)
             .setPositiveButton(R.string.shield_close, null)
             .create()
+
+        resetButton.setOnClickListener {
+            synchronized(blockedLock) {
+                blockedRequests.set(0)
+                getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .edit().putInt(KEY_BLOCKED_REQUESTS, 0).apply()
+            }
+            refreshInfo()
+            applyHomeStats()
+            updateToolbar(forceUrl = false)
+            toast(getString(R.string.shield_counter_reset))
+        }
 
         updateButton.setOnClickListener {
             updateButton.isEnabled = false
@@ -2880,8 +2885,8 @@ class MainActivity : Activity() {
             mainHandler.removeCallbacks(playerProgressRunnable)
             playerSeekTracking = false
             playerSeek.progress = 0
-            playerTime.text = "0:00"
-            playerDuration.text = "0:00"
+            playerTime.text = getString(R.string.player_time_initial)
+            playerDuration.text = getString(R.string.player_time_initial)
             exo?.release()
         } catch (_: Exception) {}
         try {
@@ -3311,41 +3316,26 @@ class MainActivity : Activity() {
         }
         // Remote control color buttons:
         // Red = toolbar, Green = reload (F5), Yellow = direct/pointer, Blue = native player.
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_PROG_RED -> {
-                    if (fullscreenView == null && !isAnyDialogShowing()) {
-                        if (toolbarVisible) hideToolbar() else showToolbar()
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_PROG_GREEN -> {
-                    if (fullscreenView == null && !isAnyDialogShowing()) {
-                        reloadCurrentPage()
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_PROG_YELLOW -> {
-                    if (fullscreenView == null && !isAnyDialogShowing()) {
-                        toggleNavMode()
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_PROG_BLUE -> {
-                    if (fullscreenView == null && !isAnyDialogShowing()) {
-                        if (player != null) closeNativePlayer() else openNativePlayer()
-                    }
-                    return true
-                }
-            }
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-                (event.keyCode == KeyEvent.KEYCODE_F5 || event.keyCode == KeyEvent.KEYCODE_REFRESH)
-            ) {
+        InputMapping.colorAction(event.keyCode)?.let { action ->
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (fullscreenView == null && !isAnyDialogShowing()) {
-                    reloadCurrentPage()
+                    when (action) {
+                        ColorAction.MENU -> if (toolbarVisible) hideToolbar() else showToolbar()
+                        ColorAction.RELOAD -> reloadCurrentPage()
+                        ColorAction.NAV_MODE -> toggleNavMode()
+                        ColorAction.PLAYER -> if (player != null) closeNativePlayer() else openNativePlayer()
+                    }
                 }
                 return true
             }
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            (event.keyCode == KeyEvent.KEYCODE_F5 || event.keyCode == KeyEvent.KEYCODE_REFRESH)
+        ) {
+            if (fullscreenView == null && !isAnyDialogShowing()) {
+                reloadCurrentPage()
+            }
+            return true
         }
 
         // Every Android TV remote has Back: holding it opens the toolbar.

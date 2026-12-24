@@ -37,6 +37,7 @@
     <string name="player_live">LIVE</string>
     <string name="player_retry">Retry</string>
     <string name="player_error_message">Playback failed. Check your connection or try again.</string>
+    <string name="player_time_initial">0:00</string>
     <string name="player_audio_title">Audio / Language</string>
     <string name="player_subtitles_title">Subtitles</string>
     <string name="tip_nav_pointer">Control: Pointer – OK switches to direct (Yellow button)</string>
@@ -51,6 +52,8 @@
     </plurals>
     <string name="shield_update">Update filters</string>
     <string name="shield_updating">Updating filters…</string>
+    <string name="shield_reset_counter">Reset counter</string>
+    <string name="shield_counter_reset">Blocked-request counter reset</string>
     <string name="shield_close">Close</string>
     <plurals name="shield_update_ok">
         <item quantity="one">%1$d rule downloaded. Total active: %2$d</item>
@@ -85,7 +88,6 @@
     <string name="update_install_failed">Could not start the installer: %1$s</string>
     <string name="update_install_started">Opening installer…</string>
     <string name="update_verified_opening">Update verified (SHA-256). Opening installer…</string>
-    <string name="update_auto_check">Check for updates automatically</string>
 
     <string name="history_title">History</string>
     <string name="history_empty">No browsing history yet</string>

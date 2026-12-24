@@ -76,8 +76,7 @@ links. Only open websites for which you have permission to use them.
   dialog and no toast open automatically. Opening the update dialog (via the update button or
   the home note) downloads the release APK over HTTPS, verifies its SHA-256 digest and
   size, and hands it to Android's package installer (including the "install unknown apps"
-  permission flow on Android 8+). Automatic checks can be disabled in the update dialog;
-  release notes are shown formatted in the dialog.
+  permission flow on Android 8+). Release notes are shown formatted in the dialog.
 - **Toolbar**: left group = Back, Forward, Reload, Home, History; address/search field;
   right group = bookmark, protection dialog, direct/pointer mode switch, built-in
   player, app update. When focused, a tooltip below the toolbar shows the button's
@@ -215,15 +214,17 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   frames (`*`) and therefore also work in cross-origin iframes of embedded
   players. `usesCleartextTraffic` is enabled so pages without TLS also work; the blocker,
   popup blocking, and scheme blocking remain unaffected.
-- The blocked-request counter is persisted in app settings as a total across sessions and is shown identically in the toolbar status and home-page footer. The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
+- The blocked-request counter is persisted in app settings as a total across sessions, is
+  shown identically in the toolbar status and home-page footer, and can be reset in the
+  protection dialog. The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
   (fallback: `StevenBlack/hosts`) over HTTPS only (redirects are validated and must stay
   HTTPS) and stores the validated rules in `filesDir/filter_hosts.txt`. The
   same update runs automatically in the background at app start when protection is enabled
   and the last successful update is missing or older than 24 hours. The built-in list always
   remains active while protection is enabled.
 - The in-app updater queries GitHub's latest release API on startup, on demand from the
-  toolbar update button or the home note, and retries failed checks after 10 minutes
-  (automatic checks can be disabled in the dialog); it compares the release tag with the
+  toolbar update button or the home note, and retries failed checks after 10 minutes; it
+  compares the release tag with the
   installed `versionName`, downloads the APK over HTTPS to the app cache, verifies its
   size and SHA-256 digest against the GitHub release asset metadata (`digest` field) and
   rejects insecure URLs/redirects before installing it through a `PackageInstaller`
@@ -264,8 +265,9 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   device's WebView/codec support. There are no tabs, no voice control, no file upload,
   and no incognito mode.
 - Build, unit/navigation tests and lint as well as test runs on an Android TV device were
-  verified: loading pages, direct and pointer control, built-in player and controls (live
-  UI, buffering/retry, vertical seekbar focus and Up/Down hide),
+  verified: loading pages, direct and pointer control, built-in player and controls
+  (livestream detection with 1× speed, live UI, buffering/retry, vertical seekbar focus and
+  Up/Down hide),
   timestamp transfer in both directions, speed retention, menu/list scrolling and scoped
   navigation, bookmark submenu, D-pad reorder mode, delete/undo, last-page and scroll
   restore, pointer auto-hide, idle "Copy Embed" hiding only for playing video (including
