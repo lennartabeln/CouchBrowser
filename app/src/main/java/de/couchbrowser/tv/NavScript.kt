@@ -148,8 +148,8 @@ internal object NavScript {
     try { (document.head || document.documentElement).appendChild(styleEl); } catch (e) {}
   }
 
-  // No floating burger menu on web pages anymore: the toolbar is opened via the
-  // Menu button or the red color button.
+  // No floating burger menu on web pages anymore: the toolbar is opened via
+  // holding Back or the red color button.
   function ensureMenu() {
     return null;
   }
@@ -627,9 +627,13 @@ internal object NavScript {
       // If the new target is not actually focused (editable fields, menuHost,
       // auto-focus), blur the previous element so stale :focus styles and
       // pseudo-elements (e.g. bookmark tiles) do not stay highlighted.
-      if (ae && ae !== el && ae !== document.body && ae !== document.documentElement &&
-          ae.blur && (isEditable(ae) || !willFocus)) {
-        ae.blur();
+      if (ae && ae.blur) {
+        if (!willFocus && ae === el) {
+          ae.blur();
+        } else if (ae !== el && ae !== document.body && ae !== document.documentElement &&
+            (isEditable(ae) || !willFocus)) {
+          ae.blur();
+        }
       }
     } catch (e) {}
     current = el;

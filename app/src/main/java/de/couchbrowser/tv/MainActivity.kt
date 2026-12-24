@@ -94,7 +94,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *    virtual pointer in pointer mode; OK activates or taps.
  *  - In page fullscreen of an embedded player, the injected bridge handles focus
  *    navigation, menu keys, and seeking in direct mode (without a permanent cursor).
- *  - Menu/Search button, red color button, or the toolbar button open the menu.
+ *  - Holding Back or the red color button opens the browser menu.
  *  - Back: exit system fullscreen, cancel address editing, close toolbar, close open
  *    player menu, exit page fullscreen, page back, exit app.
  */
@@ -200,6 +200,7 @@ class MainActivity : Activity() {
         }
     }
     private val blockedRequests = AtomicInteger(0)
+    private val blockedLock = Any()
     private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private var fullscreenView: View? = null
@@ -271,6 +272,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         blocker = AdBlocker(this)
+        blockedRequests.set(
+            getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt(KEY_BLOCKED_REQUESTS, 0).coerceAtLeast(0)
+        )
         bookmarks = BookmarkStore(this)
         historyStore = HistoryStore(this)
         updater = AppUpdater(this)
@@ -431,7 +436,7 @@ class MainActivity : Activity() {
             if (scheme != "http" && scheme != "https") return null
             val host = url.host ?: return null
             if (blocker.isBlocked(host)) {
-                blockedRequests.incrementAndGet()
+                recordBlockedRequest()
                 return if (request.isForMainFrame) {
                     htmlResponse(LocalPages.renderBlocked(host))
                 } else {
@@ -515,6 +520,7 @@ class MainActivity : Activity() {
                 val available = getSharedPreferences("settings", Context.MODE_PRIVATE)
                     .getString(KEY_UPDATE_AVAILABLE_VERSION, null)
                 if (!available.isNullOrBlank()) applyUpdateBanner(available)
+                applyHomeStats()
             }
             syncNavModeToPage(
                 autoFocus = navMode == NavMode.DIRECT && !toolbarVisible
@@ -760,7 +766,7 @@ class MainActivity : Activity() {
         }
 
         if (blocker.isBlocked(host)) {
-            blockedRequests.incrementAndGet()
+            recordBlockedRequest()
             if (isMainFrame) {
                 toast(getString(R.string.blocked_toast, host))
                 showBlockedPage(host)
@@ -832,7 +838,7 @@ class MainActivity : Activity() {
             return
         }
         if (blocker.isBlocked(host)) {
-            blockedRequests.incrementAndGet()
+            recordBlockedRequest()
             toast(getString(R.string.blocked_toast, host))
             showBlockedPage(host)
             return
@@ -906,9 +912,7 @@ class MainActivity : Activity() {
         clearLastPage()
         val html = LocalPages.renderHome(
             bookmarks.all(),
-            blockedRequests.get(),
-            blocker.ruleCount,
-            blocker.enabled,
+            blockerStatusText(),
             undoBookmark?.title
         )
         webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
@@ -1420,15 +1424,41 @@ class MainActivity : Activity() {
             urlInput.setText(if (isWebPage) currentUrl else "")
         }
 
+        statusText.text = blockerStatusText()
+        refreshToolbarTooltip()
+    }
+
+    private fun recordBlockedRequest() {
+        synchronized(blockedLock) {
+            val total = blockedRequests.incrementAndGet()
+            getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putInt(KEY_BLOCKED_REQUESTS, total).apply()
+        }
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            applyHomeStats()
+            if (toolbarVisible) updateToolbar(forceUrl = false)
+        }
+    }
+
+    private fun applyHomeStats() {
+        if (localPage != LocalPage.HOME) return
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__tvHomeSetStats)window.__tvHomeSetStats(" +
+                JSONObject.quote(blockerStatusText()) + ");}catch(e){}})();",
+            null
+        )
+    }
+
+    private fun blockerStatusText(): String {
         val rules = blocker.ruleCount
-        statusText.text = resources.getQuantityString(
+        return resources.getQuantityString(
             R.plurals.shield_status,
             rules,
             getString(if (blocker.enabled) R.string.shield_on else R.string.shield_off),
             rules,
             blockedRequests.get()
         )
-        refreshToolbarTooltip()
     }
 
     private fun toggleBookmark() {
@@ -1679,6 +1709,7 @@ class MainActivity : Activity() {
         checkBox.setOnCheckedChangeListener { _, isChecked ->
             blocker.setEnabled(isChecked)
             refreshInfo()
+            applyHomeStats()
         }
 
         val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
@@ -1697,6 +1728,7 @@ class MainActivity : Activity() {
                     updateButton.isEnabled = true
                     updateButton.text = getString(R.string.shield_update)
                     refreshInfo()
+                    applyHomeStats()
                     val message = if (result.ok) {
                         resources.getQuantityString(
                             R.plurals.shield_update_ok,
@@ -2939,7 +2971,7 @@ class MainActivity : Activity() {
                 }
                 return true
             }
-            KeyEvent.KEYCODE_PROG_GREEN -> {
+            KeyEvent.KEYCODE_PROG_BLUE -> {
                 if (down && event.repeatCount == 0) {
                     if (nativePlayerErrorShowing) {
                         closeNativePlayer(syncTime = false, restorePagePlayback = true)
@@ -3094,8 +3126,7 @@ class MainActivity : Activity() {
         } else {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SEARCH -> {
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
                     if (down && event.repeatCount == 0) showPlayerControls(true)
                     return true
                 }
@@ -3279,7 +3310,7 @@ class MainActivity : Activity() {
             return true
         }
         // Remote control color buttons:
-        // Red = toolbar, Green = native player, Yellow = reload (F5), Blue = direct/pointer.
+        // Red = toolbar, Green = reload (F5), Yellow = direct/pointer, Blue = native player.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_PROG_RED -> {
@@ -3290,19 +3321,19 @@ class MainActivity : Activity() {
                 }
                 KeyEvent.KEYCODE_PROG_GREEN -> {
                     if (fullscreenView == null && !isAnyDialogShowing()) {
-                        if (player != null) closeNativePlayer() else openNativePlayer()
+                        reloadCurrentPage()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_YELLOW -> {
                     if (fullscreenView == null && !isAnyDialogShowing()) {
-                        reloadCurrentPage()
+                        toggleNavMode()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_BLUE -> {
                     if (fullscreenView == null && !isAnyDialogShowing()) {
-                        toggleNavMode()
+                        if (player != null) closeNativePlayer() else openNativePlayer()
                     }
                     return true
                 }
@@ -3317,22 +3348,8 @@ class MainActivity : Activity() {
             }
         }
 
-        // Menu/Search/Settings button always opens the toolbar.
-        if (event.keyCode == KeyEvent.KEYCODE_MENU ||
-            event.keyCode == KeyEvent.KEYCODE_SEARCH ||
-            event.keyCode == KeyEvent.KEYCODE_SETTINGS
-        ) {
-            if (event.action == KeyEvent.ACTION_UP) {
-                if (fullscreenView == null && !isAnyDialogShowing()) {
-                    if (toolbarVisible) hideToolbar() else showToolbar()
-                }
-            }
-            return true
-        }
-
-        // Every Android TV remote has Back: holding it opens the toolbar on
-        // remotes without Menu/Search or color buttons. A short press still
-        // performs the normal Back action.
+        // Every Android TV remote has Back: holding it opens the toolbar.
+        // A short press still performs the normal Back action.
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount == 0 && canLongPressOpenToolbar()) {
@@ -4324,6 +4341,7 @@ class MainActivity : Activity() {
         private const val SCROLL_MARKER = "__tvScroll:"
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
         private const val KEY_UPDATE_LAST_FAIL = "update_last_fail"
+        private const val KEY_BLOCKED_REQUESTS = "blocked_requests_total"
 
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private const val ACTION_INSTALL_STATUS = "de.couchbrowser.tv.action.INSTALL_STATUS"

@@ -36,15 +36,15 @@ links. Only open websites for which you have permission to use them.
     row reaches the seekbar, Down returns to the buttons, and Up from the top row or Down
     from the bottom button row hides the controls again; on the focused seekbar only
     Left/Right seek.
-  - **Remote control color buttons**: Red = open/close toolbar, Green = built-in player
-    on/off, Yellow = reload (F5), Blue = direct/pointer mode.
-  - **Pointer mode**: toggle via the toolbar or the blue color button; the D-pad moves a
+  - **Remote control color buttons**: Red = open/close toolbar, Green = reload (F5),
+    Yellow = direct/pointer mode, Blue = built-in player on/off.
+  - **Pointer mode**: toggle via the toolbar or the yellow color button; the D-pad moves a
     virtual pointer, OK taps at the pointer position, scrolling happens at the top/bottom
     screen edge. Scrolling prefers a scrollable element under the pointer (open menus,
     popups, lists) and falls back to the page only when there is none. The pointer can be
     moved all the way to every screen edge; edge scrolling does not stop the pointer from
     reaching the top or bottom. There is no floating burger menu icon on web pages; open
-    the toolbar with the Menu button, the red color button, or via the toolbar toggle. In
+    the toolbar with the Red color button or by holding Back. In
     system fullscreen video, the pointer auto-hides after about 2.5 seconds of inactivity
     and reappears on the next D-pad/OK input.
 - **Ad & tracking blocker**: domain/hosts-based in `shouldInterceptRequest` and
@@ -84,10 +84,10 @@ links. Only open websites for which you have permission to use them.
   function. History persists all visited pages across app restarts, shows titles and
   short URLs, filters them with a search field, opens an entry directly, and can be
   cleared.
-  Open the toolbar with Menu/Search/Settings, the Red color button, or by holding Back
-  (short Back still navigates back; Back closes the toolbar). All color-button actions
-  are available in the toolbar: Reload (Yellow), direct/pointer mode (Blue), built-in
-  player (Green), and closing is Back/Menu/Red.
+  Open the toolbar with the Red color button or by holding Back (short Back still
+  navigates back; Back closes the toolbar). All color-button actions are available in
+  the toolbar: Reload (Green), direct/pointer mode (Yellow), built-in player (Blue), and
+  closing is Back/Red.
 - **Home page** with bookmark tiles (FMHY, SerienStream, and Filmo as defaults for fresh
   installs; hold OK on a tile to open a submenu with Open, Move bookmark, and Delete
   bookmark. Move mode highlights the tile and lets you reposition it with the D-pad, save
@@ -100,14 +100,13 @@ links. Only open websites for which you have permission to use them.
 
 | Button | Function |
 |---|---|
-| D-pad | In direct mode: move focus to the next element in the arrow direction. In the built-in player: navigate controls, Left/Right seek or adjust the focused seekbar, Up/Down open the controls. In pointer mode: move the pointer. In bookmark move mode: reposition the selected bookmark |
+| D-pad | In direct mode: move focus to the next element in the arrow direction. In the built-in player: navigate controls, Left/Right seek or adjust the focused seekbar; with controls hidden Down selects the seekbar and Up opens the controls. In pointer mode: move the pointer. In bookmark move mode: reposition the selected bookmark |
 | OK / Enter | Activate or tap the focused element; in the built-in player activate the focused control; in menus, select entry; in the toolbar, edit the address field. On the home page, hold OK on a bookmark tile to open its submenu; in move mode, save the new order |
-| Back | Close the built-in player → cancel bookmark move mode → exit system fullscreen → cancel address editing → close toolbar → page back → exit app |
-| Menu or Search button | Open/close toolbar |
-| Red color button | Open/close toolbar |
-| Green color button | Built-in player open/close |
-| Yellow color button | Reload page (F5/Reload; closes the toolbar) |
-| Blue color button | Toggle direct/pointer mode |
+| Back | Close the built-in player → cancel bookmark move mode → exit system fullscreen → cancel address editing → close toolbar → exit page fullscreen → page back → start page → exit app |
+| Red color button | Open/close toolbar (holding Back also opens the toolbar on remotes without color keys) |
+| Green color button | Reload page (F5/Reload; closes the toolbar) |
+| Yellow color button | Toggle direct/pointer mode |
+| Blue color button | Built-in player open/close |
 | Channel +/− or Page Up/Down | Scroll page by page in direct mode |
 
 In the toolbar, the D-pad navigates normally between buttons. In view mode, the address
@@ -189,6 +188,8 @@ app/src/main/java/de/couchbrowser/tv/
   ShieldScript.kt   Anti-adblock stealth: overlay hiding, neutral ad globals/APIs
   AdBlocker.kt      Hosts/domain parser, blocking logic, filter update from the network
   Bookmarks.kt      Bookmarks (SharedPreferences/JSON), default entries, undo, reordering
+  HistoryStore.kt   Persistent browsing history (SharedPreferences/JSON)
+  MediaSelection.kt Stream candidate scoring and page video-state parsing
   LocalPages.kt     Home (bookmark tiles/submenu UI/undo bar), blocked, and error pages
   CursorView.kt     Draws the virtual pointer
 app/src/main/assets/blocklist.txt   built-in blocklist
@@ -214,7 +215,7 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   frames (`*`) and therefore also work in cross-origin iframes of embedded
   players. `usesCleartextTraffic` is enabled so pages without TLS also work; the blocker,
   popup blocking, and scheme blocking remain unaffected.
-- The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
+- The blocked-request counter is persisted in app settings as a total across sessions and is shown identically in the toolbar status and home-page footer. The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
   (fallback: `StevenBlack/hosts`) over HTTPS only (redirects are validated and must stay
   HTTPS) and stores the validated rules in `filesDir/filter_hosts.txt`. The
   same update runs automatically in the background at app start when protection is enabled
@@ -223,14 +224,13 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
 - The in-app updater queries GitHub's latest release API on startup, on demand from the
   toolbar update button or the home note, and retries failed checks after 10 minutes
   (automatic checks can be disabled in the dialog); it compares the release tag with the
-  installed `versionName`, downloads the
-  APK over HTTPS to the app cache, verifies its size and SHA-256 digest against the GitHub
-  release asset metadata (`digest` field) and rejects insecure URLs/redirects before
-  installing it through a `PackageInstaller` session (no implicit installer intent and no
-  `FileProvider` URI sharing). Android requires the `REQUEST_INSTALL_PACKAGES`
-  permission and, on Android 8+, the user's "install unknown apps" approval. Installation
-  can only replace the app if the new APK is signed with the same key as the installed
-  one.
+  installed `versionName`, downloads the APK over HTTPS to the app cache, verifies its
+  size and SHA-256 digest against the GitHub release asset metadata (`digest` field) and
+  rejects insecure URLs/redirects before installing it through a `PackageInstaller`
+  session (no implicit installer intent and no `FileProvider` URI sharing). Android
+  requires the `REQUEST_INSTALL_PACKAGES` permission and, on Android 8+, the user's
+  "install unknown apps" approval. Installation can only replace the app if the new APK
+  is signed with the same key as the installed one.
 - Last-page restore stores the URL and scroll position in app settings (SharedPreferences)
   and re-applies the scroll offset after the page finishes loading; a remote page cannot
   navigate to `couchbrowser.local`, and local pages are classified by host and path.
@@ -260,12 +260,12 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   handled in the Activity's `dispatchKeyEvent`.
 - Direct and pointer control replace native focus navigation within web pages. Players
   that rely entirely on custom mouse/touch input and offer no keyboard navigation can
-  still be controlled in pointer mode (blue button). DRM-protected content depends on the
+  still be controlled in pointer mode (yellow button). DRM-protected content depends on the
   device's WebView/codec support. There are no tabs, no voice control, no file upload,
   and no incognito mode.
-- Build, unit/navigation tests and lint (0 errors, 0 warnings) as well as test runs on an
-  Android TV device were verified: loading pages, direct and pointer control, built-in
-  player and controls (live UI, buffering/retry, vertical seekbar focus and Up-hide),
+- Build, unit/navigation tests and lint as well as test runs on an Android TV device were
+  verified: loading pages, direct and pointer control, built-in player and controls (live
+  UI, buffering/retry, vertical seekbar focus and Up/Down hide),
   timestamp transfer in both directions, speed retention, menu/list scrolling and scoped
   navigation, bookmark submenu, D-pad reorder mode, delete/undo, last-page and scroll
   restore, pointer auto-hide, idle "Copy Embed" hiding only for playing video (including

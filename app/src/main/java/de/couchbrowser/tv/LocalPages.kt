@@ -22,9 +22,7 @@ object LocalPages {
 
     fun renderHome(
         bookmarks: List<Bookmark>,
-        blockedRequests: Int,
-        rules: Int,
-        enabled: Boolean,
+        shieldStatus: String,
         undoTitle: String? = null
     ): String {
         val tiles = if (bookmarks.isEmpty()) {
@@ -202,12 +200,9 @@ $tiles
 </div>
 
 <footer>
-  <b>D-pad</b> moves between elements &nbsp;·&nbsp; <b>OK</b> activates or clicks &nbsp;·&nbsp; <b>Hold OK</b> on a bookmark tile for options &nbsp;·&nbsp; <b>Back</b> goes back one page<br>
-  <b>Menu/Search/Settings</b> or <b>holding Back</b> opens the address bar, history, bookmarks, protection &amp; the switch between direct and pointer control (short Back still navigates back and closes the toolbar); focused buttons show a tooltip below the toolbar.<br>
-  <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = player &nbsp;·&nbsp; Yellow = reload (F5) &nbsp;·&nbsp; Blue = direct/pointer<br>
-  In pointer mode, the D-pad moves the pointer; scrolling happens at the top or bottom screen edge.<br>
-  In the built-in player, the D-pad navigates the controls, Left/Right seeks (or moves the focused seekbar), when controls are hidden Down selects the seekbar and Up opens the controls, Up from the button row reaches the seekbar and Up at the top row or Down on the button row hides the controls again, and Back closes the player. The Green button or the toolbar player button opens the built-in player.
-  <div class="stats">Ad &amp; popup blocker: ${if (enabled) "on" else "off"} · $rules filter rules · $blockedRequests requests blocked</div>
+  <b>D-pad</b> moves &nbsp;·&nbsp; <b>OK</b> opens &nbsp;·&nbsp; <b>Back</b> goes back &nbsp;·&nbsp; hold <b>Back</b> for the browser menu<br>
+  <b>Color buttons:</b> Red = menu &nbsp;·&nbsp; Green = reload &nbsp;·&nbsp; Yellow = direct/pointer &nbsp;·&nbsp; Blue = player
+  <div class="stats">${esc(shieldStatus)}</div>
 </footer>
 
 <script>
@@ -252,6 +247,10 @@ $tiles
       note.textContent = '';
       note.style.display = 'none';
     }
+  };
+  window.__tvHomeSetStats = function (label) {
+    var stats = document.querySelector('.stats');
+    if (stats) stats.textContent = label;
   };
   window.__tvHomeMove = function (dx, dy) {
     var tiles = tvTiles();

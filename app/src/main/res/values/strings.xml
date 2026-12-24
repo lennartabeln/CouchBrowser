@@ -14,7 +14,7 @@
     <string name="url_hint">Address or search term</string>
     <string name="tip_back">Back to previous page</string>
     <string name="tip_forward">Forward to next page</string>
-    <string name="tip_reload">Reload page (Yellow button / F5)</string>
+    <string name="tip_reload">Reload page (Green button / F5)</string>
     <string name="tip_home">Open home page</string>
     <string name="tip_url">Address or search term – OK to edit</string>
     <string name="tip_url_edit">Enter address – Enter loads the page</string>
@@ -46,8 +46,8 @@
     <string name="shield_title">Ad &amp; Popup Blocker</string>
     <string name="shield_block_ads">Block ad and tracking domains</string>
     <plurals name="shield_info">
-        <item quantity="one">Active: %1$d filter rule\nBlocked since app start: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
-        <item quantity="other">Active: %1$d filter rules\nBlocked since app start: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
+        <item quantity="one">Active: %1$d filter rule\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
+        <item quantity="other">Active: %1$d filter rules\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
     </plurals>
     <string name="shield_update">Update filters</string>
     <string name="shield_updating">Updating filters…</string>
@@ -59,8 +59,8 @@
     <string name="shield_update_failed">Update failed: %1$s</string>
     <string name="shield_rules_source">Source: adaway.org/hosts.txt (fallback: StevenBlack/hosts)</string>
     <plurals name="shield_status">
-        <item quantity="one">Protection %1$s · %2$d filter rule · blocked requests: %3$d</item>
-        <item quantity="other">Protection %1$s · %2$d filter rules · blocked requests: %3$d</item>
+        <item quantity="one">Ad &amp; popup blocker: %1$s · %2$d filter rule · blocked requests: %3$d</item>
+        <item quantity="other">Ad &amp; popup blocker: %1$s · %2$d filter rules · blocked requests: %3$d</item>
     </plurals>
     <string name="shield_on">on</string>
     <string name="shield_off">off</string>
