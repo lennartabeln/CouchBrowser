@@ -58,8 +58,9 @@ links. Only open websites for which you have permission to use them.
   headers, empty script, transparent GIF/empty responses) or redirected data
   resources so pages do not hang on failed requests. A compact built-in plus downloadable
   hosts list stays active as a fallback until the cached engine loads or when the native
-  library is unavailable. Can be toggled on/off; filters update automatically on start
-  (when older than 24 hours or missing) and manually from the shield dialog.
+  library is unavailable. Can be toggled on/off; filters update automatically on start,
+  on resume and when protection is re-enabled (when older than 24 hours or missing), with
+  delayed automatic retries while the app is open if an update fails.
 - **Anti-adblock protection (stealth)**: an injected script hides typical ad/bait elements
   and overlay notices ("adblocker detected / not allowed") without modifying the rest of
   the page, and provides neutral responses for typical ad globals and APIs used by
@@ -139,7 +140,9 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 `./scripts/build-adblock.sh` builds `adblock-jni` for `arm64-v8a`, `armeabi-v7a` and
 `x86_64`; set `ADBLOCK_ABIS` to restrict the ABI list. The native libraries are not
 committed, so this step is required before a clean Gradle build (CI and the release
-workflow run it automatically).
+workflow run it automatically). The initial filter snapshot is committed as
+`app/src/main/assets/adblock_seed.zip`; run `./scripts/build-adblock-seed.sh` to refresh
+it from the current upstream lists.
 
 The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`
 (already built and additionally placed as `CouchBrowser-debug.apk` in the project folder).
@@ -215,8 +218,10 @@ app/src/main/java/de/couchbrowser/tv/
   CursorView.kt     Draws the virtual pointer
 app/src/main/assets/blocklist.txt       built-in fallback blocklist
 app/src/main/assets/adblock_runtime.js  document-start cosmetic runtime (hiding, procedural actions)
+app/src/main/assets/adblock_seed.zip    bundled initial filter lists/resources for first-start engine
 adblock-jni/                            Rust JNI crate wrapping Brave adblock-rust (network/cosmetic/scriptlets)
 scripts/build-adblock.sh                builds native libraries for Android TV ABIs
+scripts/build-adblock-seed.sh           regenerates the bundled initial filter archive
 app/src/main/res/                       layout, icons, theme, TV banner, launcher icons
 ```
 
@@ -248,15 +253,23 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
 - Ad blocking uses two layers while enabled: the native `adblock-rust` engine (`adblock-jni`)
   and the Kotlin hosts fallback. The engine is compiled from the downloaded filter lists
   (`filesDir/adblock/lists/*`, plus Brave's `resources.json` for scriptlets and redirects)
-  and cached as a flatbuffer in `filesDir/adblock/engine.dat`; startup loads the cache on a
-  background thread, falling back to rebuilding from stored lists and then to the hosts
-  list until the engine is ready. Updates download all list files over HTTPS (redirects
-  validated and restricted to HTTPS), compile a new engine off the main thread and swap it
-  in atomically; on any failure the previous engine stays active. The built-in
-  `blocklist.txt`, legacy `filter_hosts.txt` and the updated `stevenblack.hosts` remain as
-  host fallback. Updates run automatically at app start when protection is enabled and the
-  last successful update is missing/older than 24 hours or no native engine cache exists,
-  and manually via the shield dialog.
+  and cached as a flatbuffer in `filesDir/adblock/engine.dat`. On a first start without
+  cache, `assets/adblock_seed.zip` is unpacked into the lists directory and compiled
+  before the first document request is allowed through; later starts load the cache
+  directly. Request threads wait for this initial load instead of continuing with host
+  fallback. The built-in `blocklist.txt`, legacy `filter_hosts.txt` and updated
+  `stevenblack.hosts` remain as a fallback if the native library is unavailable. Updates
+  download all list files over HTTPS (redirects validated and restricted to HTTPS),
+  compile a new engine off the main thread and swap it in atomically; on any failure the
+  previous engine stays active. Updates run fully automatically when protection is enabled
+  (on start, on resume and when re-enabled) if the last successful update is
+  missing/older than 24 hours or no native engine cache exists; failed updates retry with
+  increasing delays while the app runs. There is no manual update button.
+- The shield checkbox turns ad blocking completely on or off: disabling skips network
+  checks, removes the stealth/ad-hiding document-start scripts and all per-host
+  cosmetic/scriptlet scripts, and toggling reloads the current remote page so the change
+  applies immediately. Re-enabling registers the scripts again and lets the next page
+  load inject cosmetic rules from the active engine.
 - Network requests are checked in `shouldInterceptRequest` with the request URL, source
   URL, method and a resource type inferred from `Sec-Fetch-Dest`, `Accept` and the URL
   extension (`RequestTypes`); main-frame navigations are checked as `document` in

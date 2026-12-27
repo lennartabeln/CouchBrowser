@@ -75,6 +75,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -206,6 +207,8 @@ class MainActivity : Activity() {
     private val blockedRequests = AtomicInteger(0)
     private val blockedLock = Any()
     private val filterUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val filterUpdateRetryAttempts = AtomicInteger(0)
+    private val filterUpdateRetryRunnable = Runnable { maybeAutoUpdateFilters() }
 
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -235,6 +238,9 @@ class MainActivity : Activity() {
     private var adblockBridgeToken = ""
     private val siteScripts: MutableSet<String> =
         Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val siteScriptHandlers = ConcurrentHashMap<String, ScriptHandler>()
+    private var shieldScriptHandler: ScriptHandler? = null
+    private var adHideScriptHandler: ScriptHandler? = null
     private var cursorX = 0f
     private var cursorY = 0f
     private var clickPending = false
@@ -375,16 +381,22 @@ class MainActivity : Activity() {
     }
 
     private fun maybeAutoUpdateFilters() {
+        if (isFinishing || isDestroyed) return
         if (!blocker.needsUpdate()) return
         if (!filterUpdateRunning.compareAndSet(false, true)) return
         Thread {
+            var succeeded = false
             try {
                 blocker.awaitInitialLoadComplete()
                 if (Thread.currentThread().isInterrupted) return@Thread
                 val result = blocker.updateFromNetwork()
-                if (result.ok) {
+                succeeded = result.ok
+                if (succeeded) {
+                    filterUpdateRetryAttempts.set(0)
+                    mainHandler.removeCallbacks(filterUpdateRetryRunnable)
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
+                        clearSiteScripts()
                         applyHomeStats()
                         if (toolbarVisible) updateToolbar(forceUrl = false)
                     }
@@ -392,8 +404,26 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
             } finally {
                 filterUpdateRunning.set(false)
+                if (!succeeded && !Thread.currentThread().isInterrupted) {
+                    scheduleFilterUpdateRetry()
+                }
             }
+        }.apply {
+            name = "adblock-auto-update"
+            isDaemon = true
         }.start()
+    }
+
+    /** Retries a failed automatic filter update with increasing delays while the app runs. */
+    private fun scheduleFilterUpdateRetry() {
+        val attempt = filterUpdateRetryAttempts.incrementAndGet()
+        if (attempt > FILTER_UPDATE_RETRY_MAX) return
+        if (isFinishing || isDestroyed) return
+        mainHandler.removeCallbacks(filterUpdateRetryRunnable)
+        mainHandler.postDelayed(
+            filterUpdateRetryRunnable,
+            FILTER_UPDATE_RETRY_BASE_MS * attempt
+        )
     }
 
     // ---------------------------------------------------------------------------------------
@@ -464,12 +494,58 @@ class MainActivity : Activity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
                 WebViewCompat.addDocumentStartJavaScript(webView, DOCUMENT_START_JS, setOf("*"))
-                WebViewCompat.addDocumentStartJavaScript(webView, ShieldScript.JS, setOf("*"))
                 WebViewCompat.addDocumentStartJavaScript(webView, NavScript.JS, setOf("*"))
                 WebViewCompat.addDocumentStartJavaScript(webView, BridgeScript.JS, setOf("*"))
             } catch (_: Throwable) {
                 // Without document-start script, native blocks and initialization
                 // in onPageFinished still apply.
+            }
+            syncBlockerDocumentScripts()
+        }
+    }
+
+    /** Registers or removes the adblock/stealth document-start scripts when toggled. */
+    private fun syncBlockerDocumentScripts() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (blocker.enabled) {
+            if (shieldScriptHandler == null) {
+                shieldScriptHandler = try {
+                    WebViewCompat.addDocumentStartJavaScript(webView, ShieldScript.JS, setOf("*"))
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (adHideScriptHandler == null) {
+                adHideScriptHandler = try {
+                    WebViewCompat.addDocumentStartJavaScript(webView, AD_HIDE_JS, setOf("*"))
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        } else {
+            try {
+                shieldScriptHandler?.remove()
+            } catch (_: Throwable) {
+            }
+            shieldScriptHandler = null
+            try {
+                adHideScriptHandler?.remove()
+            } catch (_: Throwable) {
+            }
+            adHideScriptHandler = null
+        }
+    }
+
+    /** Removes per-host cosmetic/scriptlet scripts so they use current filters or stop. */
+    private fun clearSiteScripts() {
+        siteScripts.clear()
+        val handlers = siteScriptHandlers.values.toList()
+        siteScriptHandlers.clear()
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        for (handler in handlers) {
+            try {
+                handler.remove()
+            } catch (_: Throwable) {
             }
         }
     }
@@ -513,12 +589,13 @@ class MainActivity : Activity() {
         val outcome = AtomicInteger(0)
         runOnUiThread {
             try {
-                if (!isFinishing && !isDestroyed) {
-                    WebViewCompat.addDocumentStartJavaScript(
+                if (!isFinishing && !isDestroyed && blocker.enabled) {
+                    val handler = WebViewCompat.addDocumentStartJavaScript(
                         webView,
                         script,
                         setOf("https://$host", "http://$host")
                     )
+                    siteScriptHandlers[host] = handler
                     outcome.set(1)
                 }
             } catch (_: Throwable) {
@@ -1832,15 +1909,6 @@ class MainActivity : Activity() {
         }
         container.addView(info)
 
-        val updateButton = makeDialogButton(getString(R.string.shield_update))
-        container.addView(
-            updateButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(52f).toInt()
-            )
-        )
-
         val resetButton = makeDialogButton(getString(R.string.shield_reset_counter))
         container.addView(
             resetButton,
@@ -1873,9 +1941,19 @@ class MainActivity : Activity() {
         refreshInfo()
 
         checkBox.setOnCheckedChangeListener { _, isChecked ->
-            blocker.setEnabled(isChecked)
+            if (blocker.enabled != isChecked) {
+                blocker.setEnabled(isChecked)
+                syncBlockerDocumentScripts()
+                clearSiteScripts()
+                if (localPage == LocalPage.NONE &&
+                    (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
+                ) {
+                    webView.reload()
+                }
+            }
             refreshInfo()
             applyHomeStats()
+            if (isChecked) maybeAutoUpdateFilters()
         }
 
         val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
@@ -1894,32 +1972,6 @@ class MainActivity : Activity() {
             applyHomeStats()
             updateToolbar(forceUrl = false)
             toast(getString(R.string.shield_counter_reset))
-        }
-
-        updateButton.setOnClickListener {
-            updateButton.isEnabled = false
-            updateButton.text = getString(R.string.shield_updating)
-            Thread {
-                val result = blocker.updateFromNetwork()
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    updateButton.isEnabled = true
-                    updateButton.text = getString(R.string.shield_update)
-                    refreshInfo()
-                    applyHomeStats()
-                    val message = if (result.ok) {
-                        resources.getQuantityString(
-                            R.plurals.shield_update_ok,
-                            result.sources,
-                            result.sources,
-                            result.rules
-                        )
-                    } else {
-                        getString(R.string.shield_update_failed, result.error ?: "?")
-                    }
-                    toast(message)
-                }
-            }.start()
         }
 
         shieldDialog = dialog
@@ -4376,6 +4428,7 @@ class MainActivity : Activity() {
         syncOverlayVisibility()
         maybeResumePendingInstall()
         maybeAutoCheckForUpdate()
+        maybeAutoUpdateFilters()
     }
 
     override fun onPause() {
@@ -4505,6 +4558,8 @@ class MainActivity : Activity() {
         private const val KEY_UPDATE_AVAILABLE_VERSION = "update_available_version"
         private const val KEY_UPDATE_LAST_FAIL = "update_last_fail"
         private const val KEY_BLOCKED_REQUESTS = "blocked_requests_total"
+        private const val FILTER_UPDATE_RETRY_BASE_MS = 10 * 60 * 1000L
+        private const val FILTER_UPDATE_RETRY_MAX = 6
 
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private const val ACTION_INSTALL_STATUS = "de.couchbrowser.tv.action.INSTALL_STATUS"
@@ -4517,10 +4572,10 @@ class MainActivity : Activity() {
         private val ACCENT_COLOR = Color.rgb(200, 85, 230)
 
         /**
-         * Injected before every page script (if supported by the WebView version):
+         * Always injected before page scripts (if supported by the WebView version):
          *  - disable window.open (in addition to setSupportMultipleWindows(false))
          *  - redirect target="_blank" on links and forms to the same window
-         *  - hide typical ad containers
+         *  - report the page scroll position for restoration
          */
         private const val DOCUMENT_START_JS = """
 (function () {
@@ -4552,10 +4607,18 @@ class MainActivity : Activity() {
       }, { passive: true });
     }
   } catch (e) {}
+})();
+"""
+
+        /** Only active while the adblocker is enabled. */
+        private const val AD_HIDE_JS = """
+(function () {
   function addCss() {
     try {
       if (!document.head) return false;
+      if (document.getElementById('__couch_ad_css')) return true;
       var s = document.createElement('style');
+      s.id = '__couch_ad_css';
       s.textContent = 'ins.adsbygoogle,iframe[src*="googlesyndication.com"],iframe[src*="doubleclick.net"]{display:none!important}';
       document.head.appendChild(s);
       return true;

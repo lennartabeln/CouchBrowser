@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
 
 /**
  * Ad and tracker blocker.
@@ -89,6 +90,8 @@ class AdBlocker(context: Context) {
 
     /**
      * Loads the cached engine and downloaded hosts fallback off the main thread.
+     * On a first start without cache, the bundled seed filters are unpacked and
+     * compiled before the first page request is allowed through.
      * Callbacks run on a background thread; the caller posts UI updates itself.
      */
     fun start(onChanged: () -> Unit = {}) {
@@ -107,9 +110,22 @@ class AdBlocker(context: Context) {
                     }
                     notifyChanged(onChanged)
                 }
-                if (!loaded && rebuildEngineFromStoredLists()) {
-                    loaded = true
-                    notifyChanged(onChanged)
+                if (!loaded && AdblockNative.available) {
+                    for (attempt in 0..1) {
+                        if (attempt == 0 && storedListFiles().isEmpty()) {
+                            seedFromAssets()
+                        }
+                        if (rebuildEngineFromStoredLists()) {
+                            loaded = true
+                            notifyChanged(onChanged)
+                            break
+                        }
+                        if (attempt == 0 && storedListFiles().isNotEmpty()) {
+                            // Stored lists from an older install may be corrupt;
+                            // replace them with the bundled seed once.
+                            clearStoredLists()
+                        }
+                    }
                 }
                 loadDownloadedHosts()
                 notifyChanged(onChanged)
@@ -119,16 +135,18 @@ class AdBlocker(context: Context) {
             }
         }.apply {
             name = "adblock-load"
-            priority = Thread.MIN_PRIORITY
             isDaemon = true
         }.start()
     }
 
-    /** Lets WebView request threads wait briefly for the cached engine on startup. */
-    fun awaitInitialLoad(timeoutMs: Long = 2500L) {
+    /**
+     * WebView request threads wait until the engine (from cache or the bundled
+     * seed filters) is ready, so the first page is already fully filtered.
+     */
+    fun awaitInitialLoad() {
         if (!started.get()) return
         try {
-            initialLoadDone.await(timeoutMs, TimeUnit.MILLISECONDS)
+            initialLoadDone.await()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -213,6 +231,50 @@ class AdBlocker(context: Context) {
             prefs.edit().putInt(KEY_RULE_COUNT, rules).apply()
             return true
         }
+    }
+
+    /** Unpacks the bundled filter lists used to build the engine on first start. */
+    private fun seedFromAssets(): Boolean {
+        val tmpDir = File(adblockDir, "seed.tmp")
+        tmpDir.deleteRecursively()
+        if (!tmpDir.mkdirs()) return false
+        try {
+            appContext.assets.open(SEED_ASSET).use { input ->
+                ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (!entry.isDirectory && name in SEED_FILES) {
+                            val destination = File(tmpDir, name)
+                            destination.outputStream().buffered().use { output ->
+                                zip.copyTo(output)
+                            }
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+            for (source in FILTER_SOURCES) {
+                val file = File(tmpDir, source.fileName)
+                if (!file.isFile || file.length() < MIN_LIST_BYTES) return false
+            }
+            val resources = File(tmpDir, "resources.json")
+            if (!resources.isFile || resources.length() < MIN_RESOURCES_BYTES ||
+                !looksLikeJsonArray(resources)
+            ) {
+                return false
+            }
+            return replaceDirectory(listsDir, tmpDir)
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+        }
+    }
+
+    private fun clearStoredLists() {
+        if (listsDir.exists()) listsDir.deleteRecursively()
     }
 
     fun isBlocked(host: String?): Boolean {
@@ -621,6 +683,7 @@ class AdBlocker(context: Context) {
         const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
 
         private const val KEY_RULE_COUNT = "adblock_rule_count"
+        private const val SEED_ASSET = "adblock_seed.zip"
         private const val MAX_REDIRECTS = 5
         private const val DOWNLOAD_THREADS = 4
         private const val MIN_LIST_BYTES = 64L
@@ -714,6 +777,9 @@ class AdBlocker(context: Context) {
                 "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt"
             )
         )
+
+        private val SEED_FILES: Set<String> =
+            (FILTER_SOURCES.map { it.fileName } + "resources.json").toSet()
 
         private val LEGACY_FILTER_URLS = listOf(
             "https://adaway.org/hosts.txt",
