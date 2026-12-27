@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -50,7 +49,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -212,7 +210,6 @@ class MainActivity : Activity() {
 
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private var shieldDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
     private var bookmarkDialog: AlertDialog? = null
     private var historyDialog: AlertDialog? = null
@@ -239,6 +236,7 @@ class MainActivity : Activity() {
     private val siteScripts: MutableSet<String> =
         Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val siteScriptHandlers = ConcurrentHashMap<String, ScriptHandler>()
+    private var popupBlockScriptHandler: ScriptHandler? = null
     private var shieldScriptHandler: ScriptHandler? = null
     private var adHideScriptHandler: ScriptHandler? = null
     private var cursorX = 0f
@@ -388,7 +386,7 @@ class MainActivity : Activity() {
             var succeeded = false
             try {
                 blocker.awaitInitialLoadComplete()
-                if (Thread.currentThread().isInterrupted) return@Thread
+                if (Thread.currentThread().isInterrupted || !blocker.enabled) return@Thread
                 val result = blocker.updateFromNetwork()
                 succeeded = result.ok
                 if (succeeded) {
@@ -438,8 +436,8 @@ class MainActivity : Activity() {
         settings.domStorageEnabled = true
         // Keep database storage enabled for older WebView versions (deprecated since API 35).
         settings.databaseEnabled = true
-        settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.setSupportMultipleWindows(false)
+        settings.javaScriptCanOpenWindowsAutomatically = !blocker.enabled
+        settings.setSupportMultipleWindows(!blocker.enabled)
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.loadWithOverviewMode = true
@@ -500,14 +498,26 @@ class MainActivity : Activity() {
                 // Without document-start script, native blocks and initialization
                 // in onPageFinished still apply.
             }
-            syncBlockerDocumentScripts()
         }
+        syncBlockerDocumentScripts()
     }
 
-    /** Registers or removes the adblock/stealth document-start scripts when toggled. */
+    /** Registers or removes the adblock/popup/stealth scripts when toggled. */
     private fun syncBlockerDocumentScripts() {
+        val enabled = blocker.enabled
+        webView.settings.javaScriptCanOpenWindowsAutomatically = !enabled
+        webView.settings.setSupportMultipleWindows(!enabled)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        if (blocker.enabled) {
+        if (enabled) {
+            // Registered before ShieldScript so ShieldScript's disguised window.open
+            // remains the page-facing function.
+            if (popupBlockScriptHandler == null) {
+                popupBlockScriptHandler = try {
+                    WebViewCompat.addDocumentStartJavaScript(webView, POPUP_BLOCK_JS, setOf("*"))
+                } catch (_: Throwable) {
+                    null
+                }
+            }
             if (shieldScriptHandler == null) {
                 shieldScriptHandler = try {
                     WebViewCompat.addDocumentStartJavaScript(webView, ShieldScript.JS, setOf("*"))
@@ -524,6 +534,11 @@ class MainActivity : Activity() {
             }
         } else {
             try {
+                popupBlockScriptHandler?.remove()
+            } catch (_: Throwable) {
+            }
+            popupBlockScriptHandler = null
+            try {
                 shieldScriptHandler?.remove()
             } catch (_: Throwable) {
             }
@@ -534,6 +549,31 @@ class MainActivity : Activity() {
             }
             adHideScriptHandler = null
         }
+    }
+
+    /** Toggles the complete ad/popup blocker directly from the toolbar shield button. */
+    private fun toggleAdblocker() {
+        val enabled = !blocker.enabled
+        blocker.setEnabled(enabled)
+        syncBlockerDocumentScripts()
+        clearSiteScripts()
+        if (enabled) maybeAutoUpdateFilters()
+        updateShieldButton()
+        applyHomeStats()
+        if (toolbarVisible) updateToolbar(forceUrl = false)
+        toast(getString(if (enabled) R.string.adblock_on_toast else R.string.adblock_off_toast))
+        if (localPage == LocalPage.NONE &&
+            (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
+        ) {
+            webView.reload()
+        }
+    }
+
+    private fun updateShieldButton() {
+        val enabled = blocker.enabled
+        btnShield.alpha = if (enabled) 1f else 0.35f
+        btnShield.contentDescription =
+            getString(if (enabled) R.string.cd_shield_on else R.string.cd_shield_off)
     }
 
     /** Removes per-host cosmetic/scriptlet scripts so they use current filters or stop. */
@@ -882,15 +922,20 @@ class MainActivity : Activity() {
             isDialog: Boolean,
             isUserGesture: Boolean,
             resultMsg: Message?
-        ): Boolean = false
+        ): Boolean {
+            if (blocker.enabled) return false
+            return openPopupInMainWindow(resultMsg)
+        }
 
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (!blocker.enabled) return false
             // Do not show popup alerts at all, but let the script continue running.
             result?.confirm()
             return true
         }
 
         override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (!blocker.enabled) return false
             result?.cancel()
             return true
         }
@@ -902,6 +947,7 @@ class MainActivity : Activity() {
             defaultValue: String?,
             result: JsPromptResult?
         ): Boolean {
+            if (!blocker.enabled) return false
             result?.cancel()
             return true
         }
@@ -912,9 +958,59 @@ class MainActivity : Activity() {
             message: String?,
             result: JsResult?
         ): Boolean {
+            if (!blocker.enabled) return false
             // Suppress "really leave?" dialogs and allow navigation.
             result?.confirm()
             return true
+        }
+    }
+
+    /**
+     * With the blocker disabled, popups are allowed again. The app has a single
+     * WebView, so the popup's target URL is opened in the main window instead.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openPopupInMainWindow(resultMsg: Message?): Boolean {
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        val popup = WebView(this)
+        popup.settings.javaScriptEnabled = true
+        popup.settings.javaScriptCanOpenWindowsAutomatically = false
+        popup.settings.setSupportMultipleWindows(false)
+        popup.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                openPopupTarget(view, request.url?.toString())
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                openPopupTarget(view, url)
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                openPopupTarget(view, url)
+            }
+        }
+        mainHandler.postDelayed({ dismissPopupWindow(popup) }, POPUP_WINDOW_TIMEOUT_MS)
+        transport.webView = popup
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    private fun openPopupTarget(popup: WebView, raw: String?): Boolean {
+        val target = raw?.trim().orEmpty()
+        if (target.isEmpty() || target.equals("about:blank", ignoreCase = true)) {
+            return false
+        }
+        if (target.startsWith("http://") || target.startsWith("https://")) {
+            loadPage(target)
+        }
+        mainHandler.post { dismissPopupWindow(popup) }
+        return true
+    }
+
+    private fun dismissPopupWindow(popup: WebView) {
+        try {
+            popup.stopLoading()
+            popup.destroy()
+        } catch (_: Throwable) {
         }
     }
 
@@ -1471,7 +1567,7 @@ class MainActivity : Activity() {
         btnHome.setOnClickListener { loadHome() }
         btnBookmark.setOnClickListener { toggleBookmark() }
         btnHistory.setOnClickListener { showHistoryDialog() }
-        btnShield.setOnClickListener { showShieldDialog() }
+        btnShield.setOnClickListener { toggleAdblocker() }
         btnNativePlayer.setOnClickListener { openNativePlayer() }
         btnUpdate.setOnClickListener { checkForUpdates(manual = true) }
         btnNav.setOnClickListener { toggleNavMode() }
@@ -1568,6 +1664,7 @@ class MainActivity : Activity() {
         }
 
         setupToolbarTooltips()
+        updateShieldButton()
     }
 
     private fun startUrlEditing() {
@@ -1666,6 +1763,7 @@ class MainActivity : Activity() {
             getString(if (marked) R.string.cd_bookmark_remove else R.string.cd_bookmark_add)
 
         updateNavButton()
+        updateShieldButton()
 
         if (forceUrl || !urlEditing) {
             urlInput.setText(if (isWebPage) currentUrl else "")
@@ -1721,8 +1819,7 @@ class MainActivity : Activity() {
     }
 
     private fun isAnyDialogShowing(): Boolean =
-        shieldDialog?.isShowing == true ||
-            updateDialog?.isShowing == true ||
+        updateDialog?.isShowing == true ||
             bookmarkDialog?.isShowing == true ||
             historyDialog?.isShowing == true
 
@@ -1769,7 +1866,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Protection dialog
+    // History, bookmarks and update dialogs
     // ---------------------------------------------------------------------------------------
 
     private fun showHistoryDialog() {
@@ -1880,107 +1977,6 @@ class MainActivity : Activity() {
             firstRow?.requestFocus()
         }
         dialog.show()
-    }
-
-    private fun showShieldDialog() {
-        if (isAnyDialogShowing()) return
-
-        val pad = dp(22f).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(8f).toInt(), pad, 0)
-        }
-
-        val checkBox = CheckBox(this).apply {
-            text = getString(R.string.shield_block_ads)
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            isChecked = blocker.enabled
-            buttonTintList = ColorStateList.valueOf(Color.parseColor("#C855E6"))
-            isFocusable = true
-        }
-        container.addView(checkBox)
-
-        val info = TextView(this).apply {
-            textSize = 16f
-            setTextColor(Color.parseColor("#C3D0DE"))
-            setLineSpacing(dp(3f), 1f)
-            setPadding(0, dp(12f).toInt(), 0, dp(16f).toInt())
-        }
-        container.addView(info)
-
-        val resetButton = makeDialogButton(getString(R.string.shield_reset_counter))
-        container.addView(
-            resetButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(52f).toInt()
-            ).apply { topMargin = dp(8f).toInt() }
-        )
-
-        val source = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#7F93A8"))
-            setPadding(0, dp(10f).toInt(), 0, 0)
-        }
-        container.addView(source)
-
-        fun refreshInfo() {
-            val rules = blocker.ruleCount
-            info.text = resources.getQuantityString(
-                R.plurals.shield_info,
-                rules,
-                rules,
-                blockedRequests.get()
-            )
-            source.text = getString(
-                if (blocker.engineReady) R.string.shield_rules_source
-                else R.string.shield_rules_source_fallback
-            )
-        }
-        refreshInfo()
-
-        checkBox.setOnCheckedChangeListener { _, isChecked ->
-            if (blocker.enabled != isChecked) {
-                blocker.setEnabled(isChecked)
-                syncBlockerDocumentScripts()
-                clearSiteScripts()
-                if (localPage == LocalPage.NONE &&
-                    (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))
-                ) {
-                    webView.reload()
-                }
-            }
-            refreshInfo()
-            applyHomeStats()
-            if (isChecked) maybeAutoUpdateFilters()
-        }
-
-        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
-            .setTitle(R.string.shield_title)
-            .setView(container)
-            .setPositiveButton(R.string.shield_close, null)
-            .create()
-
-        resetButton.setOnClickListener {
-            synchronized(blockedLock) {
-                blockedRequests.set(0)
-                getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    .edit().putInt(KEY_BLOCKED_REQUESTS, 0).apply()
-            }
-            refreshInfo()
-            applyHomeStats()
-            updateToolbar(forceUrl = false)
-            toast(getString(R.string.shield_counter_reset))
-        }
-
-        shieldDialog = dialog
-        dialog.setOnDismissListener {
-            shieldDialog = null
-            syncOverlayVisibility()
-        }
-        dialog.show()
-        syncOverlayVisibility()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -3454,7 +3450,9 @@ class MainActivity : Activity() {
                 val marked = localPage == LocalPage.NONE && bookmarks.contains(currentUrl)
                 getString(if (marked) R.string.tip_bookmark_remove else R.string.tip_bookmark_add)
             }
-            R.id.btnShield -> getString(R.string.tip_shield)
+            R.id.btnShield -> getString(
+                if (blocker.enabled) R.string.tip_shield_on else R.string.tip_shield_off
+            )
             R.id.btnNative -> getString(R.string.tip_native_player)
             R.id.btnUpdate -> getString(R.string.tip_update)
             R.id.btnNav -> getString(
@@ -4486,8 +4484,6 @@ class MainActivity : Activity() {
         try {
             exo?.release()
         } catch (_: Exception) {}
-        shieldDialog?.dismiss()
-        shieldDialog = null
         updateDialog?.dismiss()
         updateDialog = null
         bookmarkDialog?.dismiss()
@@ -4560,6 +4556,7 @@ class MainActivity : Activity() {
         private const val KEY_BLOCKED_REQUESTS = "blocked_requests_total"
         private const val FILTER_UPDATE_RETRY_BASE_MS = 10 * 60 * 1000L
         private const val FILTER_UPDATE_RETRY_MAX = 6
+        private const val POPUP_WINDOW_TIMEOUT_MS = 60 * 1000L
 
         private const val FS_STATE_MARKER = "__tvNavFs:"
         private const val ACTION_INSTALL_STATUS = "de.couchbrowser.tv.action.INSTALL_STATUS"
@@ -4571,27 +4568,9 @@ class MainActivity : Activity() {
             Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d{1,5})?$")
         private val ACCENT_COLOR = Color.rgb(200, 85, 230)
 
-        /**
-         * Always injected before page scripts (if supported by the WebView version):
-         *  - disable window.open (in addition to setSupportMultipleWindows(false))
-         *  - redirect target="_blank" on links and forms to the same window
-         *  - report the page scroll position for restoration
-         */
+        /** Always injected before page scripts: report scroll for restoration. */
         private const val DOCUMENT_START_JS = """
 (function () {
-  try { window.open = function () { return null; }; } catch (e) {}
-  try {
-    document.addEventListener('click', function (e) {
-      try {
-        var t = e.target;
-        if (!t || !t.closest) return;
-        var a = t.closest('a[target]');
-        if (a) a.setAttribute('target', '_self');
-        var f = t.closest('form[target]');
-        if (f) f.setAttribute('target', '_self');
-      } catch (err) {}
-    }, true);
-  } catch (e) {}
   try {
     if (window.top === window) {
       var scrollTimer = 0;
@@ -4606,6 +4585,25 @@ class MainActivity : Activity() {
         }, 150);
       }, { passive: true });
     }
+  } catch (e) {}
+})();
+"""
+
+        /** Only active while the adblocker is enabled. */
+        private const val POPUP_BLOCK_JS = """
+(function () {
+  try { window.open = function () { return null; }; } catch (e) {}
+  try {
+    document.addEventListener('click', function (e) {
+      try {
+        var t = e.target;
+        if (!t || !t.closest) return;
+        var a = t.closest('a[target]');
+        if (a) a.setAttribute('target', '_self');
+        var f = t.closest('form[target]');
+        if (f) f.setAttribute('target', '_self');
+      } catch (err) {}
+    }, true);
   } catch (e) {}
 })();
 """

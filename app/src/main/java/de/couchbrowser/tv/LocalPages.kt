@@ -369,7 +369,7 @@ $tiles
     <div class="mark">!</div>
     <h1>Domain blocked</h1>
     <p><b>$safeHost</b> is on the ad or tracking blocklist and was not loaded.</p>
-    <p class="hint">You can temporarily disable protection in the menu under the shield icon.</p>
+    <p class="hint">You can turn protection off with the shield button in the toolbar.</p>
     <div class="row">
       <a class="btn primary" href="tvhome://back">Back</a>
       <a class="btn" href="tvhome://home">Home</a>

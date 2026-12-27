@@ -58,18 +58,21 @@ links. Only open websites for which you have permission to use them.
   headers, empty script, transparent GIF/empty responses) or redirected data
   resources so pages do not hang on failed requests. A compact built-in plus downloadable
   hosts list stays active as a fallback until the cached engine loads or when the native
-  library is unavailable. Can be toggled on/off; filters update automatically on start,
-  on resume and when protection is re-enabled (when older than 24 hours or missing), with
-  delayed automatic retries while the app is open if an update fails.
+  library is unavailable. The toolbar shield button toggles the blocker directly on/off
+  (no extra dialog); filters update automatically on start, on resume and when protection
+  is re-enabled (when older than 24 hours or missing), with delayed automatic retries
+  while the app is open if an update fails.
 - **Anti-adblock protection (stealth)**: an injected script hides typical ad/bait elements
   and overlay notices ("adblocker detected / not allowed") without modifying the rest of
   the page, and provides neutral responses for typical ad globals and APIs used by
   detectors (`adsbygoogle`, `canRunAds`, `google.ima`, `window.open` return values,
   unchanged `getComputedStyle` values). Generic, with no reference to individual domains.
-- **Popup blocker**: `window.open` is disabled via a document-start script,
-  `target=_blank` is redirected to the same window, `setSupportMultipleWindows(false)`,
-  `onCreateWindow` returns `false`; `alert`/`confirm`/`prompt`/`beforeunload` dialogs are
-  suppressed
+- **Popup blocker** (while the shield is enabled): `window.open` is disabled via a
+  document-start script, `target=_blank` is redirected to the same window,
+  `setSupportMultipleWindows(false)`, `onCreateWindow` returns `false`;
+  `alert`/`confirm`/`prompt`/`beforeunload` dialogs are suppressed. With the blocker
+  turned off, popups are allowed again (opened in the main window since the app has no
+  tabs) and JavaScript dialogs are handled by the system WebView.
 - **Protection against external apps**: `intent://`, `market://`, `tel:`, `whatsapp://`,
   etc. are blocked; only `http(s)` and internal web schemes are allowed
 - **Last page memory**: remembers the last opened web page including its scroll position
@@ -87,7 +90,7 @@ links. Only open websites for which you have permission to use them.
   size, and hands it to Android's package installer (including the "install unknown apps"
   permission flow on Android 8+). Release notes are shown formatted in the dialog.
 - **Toolbar**: left group = Back, Forward, Reload, Home, History; address/search field;
-  right group = bookmark, protection dialog, direct/pointer mode switch, built-in
+  right group = bookmark, ad/popup blocker toggle, direct/pointer mode switch, built-in
   player, app update. When focused, a tooltip below the toolbar shows the button's
   function. History persists all visited pages across app restarts, shows titles and
   short URLs, filters them with a search field, opens an entry directly, and can be
@@ -245,11 +248,10 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   rely on a JavaScript bridge.
 - `NavScript` and `BridgeScript` are registered as document-start scripts for all
   frames (`*`) and therefore also work in cross-origin iframes of embedded
-  players. `usesCleartextTraffic` is enabled so pages without TLS also work; the blocker,
-  popup blocking, and scheme blocking remain unaffected.
-- The blocked-request counter is persisted in app settings as a total across sessions, is
-  shown identically in the toolbar status and home-page footer, and can be reset in the
-  protection dialog.
+  players. `usesCleartextTraffic` is enabled so pages without TLS also work; the blocker
+  and scheme blocking remain unaffected.
+- The blocked-request counter is persisted in app settings as a total across sessions and
+  is shown identically in the toolbar status and home-page footer.
 - Ad blocking uses two layers while enabled: the native `adblock-rust` engine (`adblock-jni`)
   and the Kotlin hosts fallback. The engine is compiled from the downloaded filter lists
   (`filesDir/adblock/lists/*`, plus Brave's `resources.json` for scriptlets and redirects)
@@ -265,11 +267,13 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   (on start, on resume and when re-enabled) if the last successful update is
   missing/older than 24 hours or no native engine cache exists; failed updates retry with
   increasing delays while the app runs. There is no manual update button.
-- The shield checkbox turns ad blocking completely on or off: disabling skips network
-  checks, removes the stealth/ad-hiding document-start scripts and all per-host
-  cosmetic/scriptlet scripts, and toggling reloads the current remote page so the change
-  applies immediately. Re-enabling registers the scripts again and lets the next page
-  load inject cosmetic rules from the active engine.
+- The toolbar shield button turns protection completely on or off directly: disabling
+  skips network checks, removes the popup/stealth/ad-hiding document-start scripts and
+  all per-host cosmetic/scriptlet scripts, stops suppressing JavaScript dialogs and
+  allows popups again, and toggling reloads the current remote page so the change applies
+  immediately. Re-enabling registers the scripts again and lets the next page load inject
+  cosmetic rules from the active engine. The button's icon state, tooltip and
+  accessibility label reflect the active state.
 - Network requests are checked in `shouldInterceptRequest` with the request URL, source
   URL, method and a resource type inferred from `Sec-Fetch-Dest`, `Accept` and the URL
   extension (`RequestTypes`); main-frame navigations are checked as `document` in
@@ -281,8 +285,8 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   native engine for generic class/id rules lazily through the bridge. `$removeparam`/URL
   rewrite results are currently not applied because WebView interception cannot rewrite
   page navigation URLs.
-- The blocked-request counter, home stats and shield dialog show the active rule count and
-  engine status (native engine or hosts fallback).
+- The toolbar status and home stats show the blocked-request count and active rule count
+  together with the blocker on/off state.
 - The in-app updater queries GitHub's latest release API on startup, on demand from the
   toolbar update button or the home note, and retries failed checks after 10 minutes; it
   compares the release tag with the
@@ -306,15 +310,17 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   host (so they cannot impersonate local pages or trigger `tvhome://` actions); update
   downloads and redirects are restricted to HTTPS and verified against the SHA-256 digest
   from the GitHub release API. WebView file/content access is disabled, SSL errors cancel
-  the connection, and non-HTTP(S) schemes and popups are blocked. The only JavaScript
+  the connection, non-HTTP(S) schemes are blocked, and popups are blocked while the
+  shield is enabled. The only JavaScript
   bridge exposed to web pages is `AdblockBridge`: it has a random per-process name, is
   token-gated, has input size limits and only returns matching cosmetic selectors for
   class/id names passed by the page's document-start runtime; it exposes no browser or
   native capabilities.
 - Anti-adblock and player detection logic is intentionally generic (no site- or
   domain-specific rules).
-- Popup blocking is strict: pages that use `window.open` for legitimate purposes (e.g.
-  OAuth login or player themes) may not work as a result.
+- While enabled, popup blocking is strict: pages that use `window.open` for legitimate
+  purposes (e.g. OAuth login or player themes) may not work until the shield is turned
+  off.
 - Server-side stitched ads (SSAI) inside HLS/DASH streams and ads baked into video frames
   cannot be blocked by a page-level blocker; cosmetic/scriptlet filtering and `$removeparam`
   need a WebView-supported injection/rewrite path and may be less complete than a

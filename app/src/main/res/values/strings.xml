@@ -9,7 +9,9 @@
     <string name="cd_bookmark_add">Save as bookmark</string>
     <string name="cd_history">History</string>
     <string name="cd_bookmark_remove">Remove bookmark</string>
-    <string name="cd_shield">Ad and popup blocker</string>
+    <string name="cd_shield">Toggle ad blocker</string>
+    <string name="cd_shield_on">Ad blocker on – activate to turn off</string>
+    <string name="cd_shield_off">Ad blocker off – activate to turn on</string>
     <string name="cd_native_player">Play video in built-in player</string>
     <string name="url_hint">Address or search term</string>
     <string name="tip_back">Back to previous page</string>
@@ -21,7 +23,10 @@
     <string name="tip_bookmark_add">Save as bookmark</string>
     <string name="tip_history">Browsing history</string>
     <string name="tip_bookmark_remove">Remove bookmark</string>
-    <string name="tip_shield">Ad and popup blocker</string>
+    <string name="tip_shield_on">Ad blocker on – OK to turn off</string>
+    <string name="tip_shield_off">Ad blocker off – OK to turn on</string>
+    <string name="adblock_on_toast">Ad blocker on</string>
+    <string name="adblock_off_toast">Ad blocker off</string>
     <string name="tip_native_player">Play video in built-in player (Blue button)</string>
     <string name="tip_nav_direct">Control: Direct (D-pad) – OK switches to pointer (Yellow button)</string>
     <string name="native_player_not_found">No playable video URL found</string>
@@ -44,17 +49,7 @@
     <string name="cd_update">App update</string>
     <string name="tip_update">App update – check for a newer version</string>
 
-    <string name="shield_title">Ad &amp; Popup Blocker</string>
-    <string name="shield_block_ads">Block ads, trackers and page overlays</string>
-    <plurals name="shield_info">
-        <item quantity="one">Active: %1$d filter rule\nEngine: Brave adblock-rust (network, cosmetic, scriptlets)\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
-        <item quantity="other">Active: %1$d filter rules\nEngine: Brave adblock-rust (network, cosmetic, scriptlets)\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
-    </plurals>
-    <string name="shield_reset_counter">Reset counter</string>
-    <string name="shield_counter_reset">Blocked-request counter reset</string>
     <string name="shield_close">Close</string>
-    <string name="shield_rules_source">Sources: AdGuard DNS, HaGeZi PRO/LIGHT, StevenBlack, EasyList, EasyPrivacy, uBlock Origin &amp; Brave lists; scriptlets/redirects from Brave adblock-resources. Engine: Brave adblock-rust.</string>
-    <string name="shield_rules_source_fallback">Native engine is loading automatically in the background (hosts fallback active). Full filters download automatically on the first start and refresh every 24 hours.</string>
     <plurals name="shield_status">
         <item quantity="one">Ad &amp; popup blocker: %1$s · %2$d filter rule · blocked requests: %3$d</item>
         <item quantity="other">Ad &amp; popup blocker: %1$s · %2$d filter rules · blocked requests: %3$d</item>
