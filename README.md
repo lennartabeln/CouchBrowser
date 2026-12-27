@@ -86,9 +86,10 @@ links. Only open websites for which you have permission to use them.
   (or manually via the update button in the toolbar). A new version is announced subtly by
   a red dot on the update button and a small pill next to the logo on the home page; no
   dialog and no toast open automatically. Opening the update dialog (via the update button or
-  the home note) downloads the release APK over HTTPS, verifies its SHA-256 digest and
-  size, and hands it to Android's package installer (including the "install unknown apps"
-  permission flow on Android 8+). Release notes are shown formatted in the dialog.
+  the home note) checks for a newer release; choosing "Download &amp; install" downloads the
+  release APK over HTTPS, verifies its SHA-256 digest and size, and hands it to Android's
+  package installer (including the "install unknown apps" permission flow on Android 8+).
+  Release notes are shown formatted in the dialog.
 - **Toolbar**: left group = Back, Forward, Reload, Home, History; address/search field;
   right group = bookmark, ad/popup blocker toggle, direct/pointer mode switch, built-in
   player, app update. When focused, a tooltip below the toolbar shows the button's
@@ -202,7 +203,7 @@ app/src/main/java/de/couchbrowser/tv/
   AppUpdater.kt     GitHub release check, version comparison, HTTPS APK download,
                     size/SHA-256 verification for in-app updates
   NavScript.kt      Direct mode: spatial navigation, focus outline (incl. iframe outline),
-                    focus recovery, hiding background tabs
+                    focus recovery, making background elements untabbable in fullscreen
   BridgeScript.kt   Player bridge injected into every frame: focus reporting, focus outline,
                     synthetic Tab/keyboard sequences, activation, seeking, play/pause,
                     timestamp queries/restore, and timed-pause undo
@@ -262,8 +263,11 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   fallback. The built-in `blocklist.txt`, legacy `filter_hosts.txt` and updated
   `stevenblack.hosts` remain as a fallback if the native library is unavailable. Updates
   download all list files over HTTPS (redirects validated and restricted to HTTPS),
-  compile a new engine off the main thread and swap it in atomically; on any failure the
-  previous engine stays active. Updates run fully automatically when protection is enabled
+  compile a new engine off the main thread and swap it in atomically. If some individual
+  list downloads fail, the update proceeds with the remaining usable lists; if the
+  resource download fails, the previous `resources.json` is reused when available. If no
+  usable list or compiled engine remains, the previous engine stays active. Updates run
+  fully automatically when protection is enabled
   (on start, on resume and when re-enabled) if the last successful update is
   missing/older than 24 hours or no native engine cache exists; failed updates retry with
   increasing delays while the app runs. There is no manual update button.
@@ -310,9 +314,13 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
 - Security hardening: remote pages cannot navigate to the internal `couchbrowser.local`
   host (so they cannot impersonate local pages or trigger `tvhome://` actions); update
   downloads and redirects are restricted to HTTPS and verified against the SHA-256 digest
-  from the GitHub release API. WebView file/content access is disabled, SSL errors cancel
+  from the GitHub release API. WebView file/content access is disabled, permission requests
+  other than protected media/EME are denied, SSL errors cancel
   the connection, non-HTTP(S) schemes are blocked, and popups are blocked while the
-  shield is enabled. The only JavaScript
+  shield is enabled. With the shield off, popups are routed through a temporary hidden
+  helper WebView that only extracts `http(s)` target URLs; it has JavaScript, file/content
+  access, mixed content and caching disabled, exposes no JavaScript bridge and is destroyed
+  after opening the target or after 60 seconds. The only JavaScript
   bridge exposed to web pages is `AdblockBridge`: it has a random per-process name, is
   token-gated, has input size limits and only returns matching cosmetic selectors for
   class/id names passed by the page's document-start runtime; it exposes no browser or

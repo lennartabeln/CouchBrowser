@@ -970,13 +970,22 @@ class MainActivity : Activity() {
      * With the blocker disabled, popups are allowed again. The app has a single
      * WebView, so the popup's target URL is opened in the main window instead.
      */
-    @SuppressLint("SetJavaScriptEnabled")
     private fun openPopupInMainWindow(resultMsg: Message?): Boolean {
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
         val popup = WebView(this)
-        popup.settings.javaScriptEnabled = true
+        // The popup WebView only extracts the target URL and is never displayed,
+        // so it runs without JavaScript and with the same restrictions as the
+        // main WebView.
+        popup.settings.javaScriptEnabled = false
         popup.settings.javaScriptCanOpenWindowsAutomatically = false
         popup.settings.setSupportMultipleWindows(false)
+        popup.settings.allowFileAccess = false
+        popup.settings.allowContentAccess = false
+        popup.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        popup.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            popup.settings.safeBrowsingEnabled = true
+        }
         popup.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 openPopupTarget(view, request.url?.toString())
