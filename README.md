@@ -51,17 +51,26 @@ links. Only open websites for which you have permission to use them.
   network blocking, cosmetic element hiding, scriptlet injection and `$redirect`
   resources. Filter lists are AdGuard DNS, HaGeZi PRO/LIGHT, StevenBlack, EasyList,
   EasyPrivacy, uBlock Origin (general, 2024–2026, quick-fixes, unbreak, badware, privacy,
-  resource-abuse) and Brave-specific/Android/first-party/sugarcoat/social lists; scriptlet
-  and redirect resources come from Brave's `adblock-resources`. Requests are checked in
+  resource-abuse), EasyList Cookie, AdGuard Cookie Notices and
+  Brave-specific/Android/first-party/sugarcoat/social/cookie lists (including Brave's
+  ELC resource rules and cookie-notice exceptions); scriptlet and redirect resources come
+  from Brave's `adblock-resources`. Requests are checked in
   `shouldInterceptRequest` and navigations in `shouldOverrideUrlLoading`; blocked scripts,
   stylesheets, images, and iframes receive inconspicuous stub responses (HTTP 200, CORS
   headers, empty script, transparent GIF/empty responses) or redirected data
-  resources so pages do not hang on failed requests. A compact built-in plus downloadable
-  hosts list stays active as a fallback until the cached engine loads or when the native
-  library is unavailable. The toolbar shield button toggles the blocker directly on/off
-  (no extra dialog); filters update automatically on start, on resume and when protection
-  is re-enabled (when older than 24 hours or missing), with delayed automatic retries
-  while the app is open if an update fails.
+  resources so pages do not hang on failed requests.
+- **Cookie banner blocking**: EasyList Cookie and AdGuard Cookie Notices hide consent
+  banners, overlays and backdrops, while Brave's ELC consent resource rules replace common
+  consent-manager scripts (OneTrust, Cookiebot, Didomi, Sourcepoint, Usercentrics,
+  CookieYes, Osano, TrustArc, Quantcast/InMobi, Google Funding Choices, etc.) with local
+  rejection/consent stubs from `resources.json` so the banner never builds. Brave's
+  cookie-notice exception list is included for its limited allowlisted cases. A compact
+  built-in plus downloadable hosts list stays active as a fallback until the cached engine
+  loads or when the native library is unavailable. The toolbar shield button toggles the
+  blocker directly on/off (no extra dialog); filters update automatically on start, on
+  resume and when protection is re-enabled (when older than 24 hours, missing, or when the
+  filter-list configuration changed), with delayed automatic retries while the app is
+  open if an update fails.
 - **Anti-adblock protection (stealth)**: an injected script hides typical ad/bait elements
   and overlay notices ("adblocker detected / not allowed") without modifying the rest of
   the page, and provides neutral responses for typical ad globals and APIs used by
@@ -254,7 +263,13 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
 - The blocked-request counter is persisted in app settings as a total across sessions and
   is shown identically in the toolbar status and home-page footer.
 - Ad blocking uses two layers while enabled: the native `adblock-rust` engine (`adblock-jni`)
-  and the Kotlin hosts fallback. The engine is compiled from the downloaded filter lists
+  and the Kotlin hosts fallback. Cookie notices are covered by EasyList Cookie, AdGuard
+  Cookie Notices and Brave's `brave-elc-resources`/`brave-cookie-exceptions` lists; the
+  consent-manager script replacements use the same Brave `resources.json` redirect
+  resources already bundled for scriptlets. Unsupported filter syntax is ignored by
+  adblock-rust, including AdGuard `#%#`/`$#` scriptlets in the cookie list and
+  `+js(...)` rules whose scriptlet resource is missing from `resources.json`. The engine
+  is compiled from the downloaded filter lists
   (`filesDir/adblock/lists/*`, plus Brave's `resources.json` for scriptlets and redirects)
   and cached as a flatbuffer in `filesDir/adblock/engine.dat`. On a first start without
   cache, `assets/adblock_seed.zip` is unpacked into the lists directory and compiled
@@ -269,8 +284,9 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   usable list or compiled engine remains, the previous engine stays active. Updates run
   fully automatically when protection is enabled
   (on start, on resume and when re-enabled) if the last successful update is
-  missing/older than 24 hours or no native engine cache exists; failed updates retry with
-  increasing delays while the app runs. There is no manual update button.
+  missing/older than 24 hours, the filter-list configuration changed (for example after
+  an app update with new lists) or no native engine cache exists; failed updates retry
+  with increasing delays while the app runs. There is no manual update button.
 - The toolbar shield button turns protection completely on or off directly: disabling
   skips network checks, removes the popup/stealth/ad-hiding document-start scripts and
   all per-host cosmetic/scriptlet scripts, stops suppressing JavaScript dialogs and

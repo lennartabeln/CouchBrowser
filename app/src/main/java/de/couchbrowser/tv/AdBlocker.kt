@@ -18,9 +18,10 @@ import java.util.zip.ZipInputStream
  *
  * The primary engine is Brave's adblock-rust (network rules, cosmetic hiding,
  * scriptlets and redirect resources), compiled from combined AdGuard/HaGeZi/
- * StevenBlack domain lists and EasyList/EasyPrivacy/uBlock Origin/Brave lists.
- * A compact hosts fallback remains active until the cached engine has loaded
- * or if the native library is unavailable on the current ABI.
+ * StevenBlack domain lists and EasyList/EasyPrivacy/uBlock Origin/Brave lists,
+ * including EasyList Cookie, AdGuard Cookie Notices and Brave's cookie-consent
+ * script redirect resources. A compact hosts fallback remains active until the
+ * cached engine has loaded or if the native library is unavailable on the current ABI.
  */
 class AdBlocker(context: Context) {
 
@@ -77,6 +78,7 @@ class AdBlocker(context: Context) {
      */
     fun needsUpdate(now: Long = System.currentTimeMillis()): Boolean {
         if (!enabled) return false
+        if (prefs.getInt(KEY_FILTER_CONFIG_VERSION, 0) != FILTER_CONFIG_VERSION) return true
         if (isUpdateDue(now)) return true
         if (!AdblockNative.available) return false
         val cached = cacheFile.isFile && cacheFile.length() > 0L
@@ -440,6 +442,7 @@ class AdBlocker(context: Context) {
                     prefs.edit()
                         .putInt(KEY_RULE_COUNT, rules)
                         .putLong(KEY_LAST_UPDATE, System.currentTimeMillis())
+                        .putInt(KEY_FILTER_CONFIG_VERSION, FILTER_CONFIG_VERSION)
                         .apply()
                     loadDownloadedHosts()
                     return UpdateResult(true, rules, downloadedCount, null)
@@ -683,6 +686,8 @@ class AdBlocker(context: Context) {
         const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
 
         private const val KEY_RULE_COUNT = "adblock_rule_count"
+        private const val KEY_FILTER_CONFIG_VERSION = "adblock_filter_config_version"
+        private const val FILTER_CONFIG_VERSION = 2
         private const val SEED_ASSET = "adblock_seed.zip"
         private const val MAX_REDIRECTS = 5
         private const val DOWNLOAD_THREADS = 4
@@ -775,6 +780,22 @@ class AdBlocker(context: Context) {
             Source(
                 "brave-social.txt",
                 "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt"
+            ),
+            Source(
+                "easylist-cookie.txt",
+                "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"
+            ),
+            Source(
+                "adguard-cookies.txt",
+                "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_18_Annoyances_Cookies/filter.txt"
+            ),
+            Source(
+                "brave-cookie-exceptions.txt",
+                "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-notice-blocker-exceptions.txt"
+            ),
+            Source(
+                "brave-elc-resources.txt",
+                "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-elc-resources.txt"
             )
         )
 
