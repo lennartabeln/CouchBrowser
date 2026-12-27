@@ -10,3 +10,7 @@ captures/
 .kotlin/
 
 node_modules/
+
+# Native adblock build outputs
+adblock-jni/target/
+app/src/main/jniLibs/

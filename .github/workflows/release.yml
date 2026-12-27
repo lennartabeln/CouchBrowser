@@ -29,6 +29,26 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
+      - name: Set up Rust and Android NDK
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            for base in "${ANDROID_HOME:-}" /usr/local/lib/android/sdk "$HOME/Android/Sdk"; do
+              if [ -x "$base/cmdline-tools/latest/bin/sdkmanager" ]; then
+                export PATH="$base/cmdline-tools/latest/bin:$PATH"
+                break
+              fi
+            done
+          fi
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;29.0.14206865"
+
+      - name: Build native adblock engine
+        run: ./scripts/build-adblock.sh
+
       - name: Derive version from tag
         id: version
         run: |

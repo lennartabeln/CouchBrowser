@@ -2,7 +2,7 @@
   "name": "couchbrowser-tests",
   "private": true,
   "scripts": {
-    "test:nav": "node --test tests/nav.test.mjs"
+    "test:nav": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "jsdom": "31.3.0"

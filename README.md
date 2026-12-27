@@ -47,11 +47,19 @@ links. Only open websites for which you have permission to use them.
     the toolbar with the Red color button or by holding Back. In
     system fullscreen video, the pointer auto-hides after about 2.5 seconds of inactivity
     and reappears on the next D-pad/OK input.
-- **Ad & tracking blocker**: domain/hosts-based in `shouldInterceptRequest` and
-  `shouldOverrideUrlLoading`; built-in list plus downloadable hosts list (AdAway, fallback
-  StevenBlack), can be toggled on/off. Blocked scripts, stylesheets, images, and iframes
-  receive inconspicuous stub responses (HTTP 200, CORS headers, empty script, transparent
-  GIF) so pages do not hang on failed requests.
+- **Ad & tracking blocker**: Brave's `adblock-rust` engine runs natively via JNI for
+  network blocking, cosmetic element hiding, scriptlet injection and `$redirect`
+  resources. Filter lists are AdGuard DNS, HaGeZi PRO/LIGHT, StevenBlack, EasyList,
+  EasyPrivacy, uBlock Origin (general, 2024–2026, quick-fixes, unbreak, badware, privacy,
+  resource-abuse) and Brave-specific/Android/first-party/sugarcoat/social lists; scriptlet
+  and redirect resources come from Brave's `adblock-resources`. Requests are checked in
+  `shouldInterceptRequest` and navigations in `shouldOverrideUrlLoading`; blocked scripts,
+  stylesheets, images, and iframes receive inconspicuous stub responses (HTTP 200, CORS
+  headers, empty script, transparent GIF/empty responses) or redirected data
+  resources so pages do not hang on failed requests. A compact built-in plus downloadable
+  hosts list stays active as a fallback until the cached engine loads or when the native
+  library is unavailable. Can be toggled on/off; filters update automatically on start
+  (when older than 24 hours or missing) and manually from the shield dialog.
 - **Anti-adblock protection (stealth)**: an injected script hides typical ad/bait elements
   and overlay notices ("adblocker detected / not allowed") without modifying the rest of
   the page, and provides neutral responses for typical ad globals and APIs used by
@@ -116,14 +124,22 @@ There is no floating menu icon on web pages anymore.
 
 ## Building
 
-Requirements: JDK 17, Android SDK with platform 36 and build tools (Android Studio or
-Command Line Tools). On this machine it was built with Homebrew JDK 17:
+Requirements: JDK 17, Android SDK with platform 36, build tools and NDK 29
+(`29.0.14206865`), Rust stable with the Android targets
+(`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`) and
+`cargo-ndk` 4.1.2. On this machine it was built with Homebrew JDK 17:
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+./scripts/build-adblock.sh   # builds libadblock_jni.so into app/src/main/jniLibs (gitignored)
 ./gradlew assembleDebug
-# optional: ./gradlew lintDebug
+# optional: ./gradlew testDebugUnitTest lintDebug
 ```
+
+`./scripts/build-adblock.sh` builds `adblock-jni` for `arm64-v8a`, `armeabi-v7a` and
+`x86_64`; set `ADBLOCK_ABIS` to restrict the ABI list. The native libraries are not
+committed, so this step is required before a clean Gradle build (CI and the release
+workflow run it automatically).
 
 The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`
 (already built and additionally placed as `CouchBrowser-debug.apk` in the project folder).
@@ -185,14 +201,23 @@ app/src/main/java/de/couchbrowser/tv/
                     synthetic Tab/keyboard sequences, activation, seeking, play/pause,
                     timestamp queries/restore, and timed-pause undo
   ShieldScript.kt   Anti-adblock stealth: overlay hiding, neutral ad globals/APIs
-  AdBlocker.kt      Hosts/domain parser, blocking logic, filter update from the network
+  AdBlocker.kt      Filter download/cache/update, hosts fallback, engine request/cosmetic API
+  AdblockEngine.kt  Thread-safe handle wrapper around the native engine
+  AdblockNative.kt  JNI declarations and native library loading
+  AdblockScript.kt  Per-site document-start script builder (cosmetic config + scriptlets)
+  AdblockBridge.kt  Token-gated read-only JS bridge for generic class/id hide lookups
+  RequestTypes.kt   WebView request type classification (Sec-Fetch-Dest/Accept/extension)
+  DataUrl.kt        Decoder for adblock-rust data: redirect resources
   Bookmarks.kt      Bookmarks (SharedPreferences/JSON), default entries, undo, reordering
   HistoryStore.kt   Persistent browsing history (SharedPreferences/JSON)
   MediaSelection.kt Stream candidate scoring and page video-state parsing
   LocalPages.kt     Home (bookmark tiles/submenu UI/undo bar), blocked, and error pages
   CursorView.kt     Draws the virtual pointer
-app/src/main/assets/blocklist.txt   built-in blocklist
-app/src/main/res/                    layout, icons, theme, TV banner, launcher icons
+app/src/main/assets/blocklist.txt       built-in fallback blocklist
+app/src/main/assets/adblock_runtime.js  document-start cosmetic runtime (hiding, procedural actions)
+adblock-jni/                            Rust JNI crate wrapping Brave adblock-rust (network/cosmetic/scriptlets)
+scripts/build-adblock.sh                builds native libraries for Android TV ABIs
+app/src/main/res/                       layout, icons, theme, TV banner, launcher icons
 ```
 
 ## Technical notes
@@ -203,25 +228,48 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   `androidx.core:core:1.18.0` pinned explicitly (newer versions require compileSdk 37
   or minSdk 24) and `com.google.guava:guava:33.8.0-android` for the Media3 transitive
   dependency. Release builds use R8 minification and resource shrinking. Gradle parallel builds,
-  build cache, and configuration cache are enabled in `gradle.properties`. CI runs Kotlin
-  unit tests (stream selection, page state, update verification), lint, debug build and Node
-  navigation tests (`npm ci && npm run test:nav` with jsdom); Dependabot covers Gradle,
-  npm and GitHub Actions with ignores for TV-14/minSdk-23-incompatible versions.
+  build cache, and configuration cache are enabled in `gradle.properties`. CI installs the
+  Android NDK and Rust targets, runs the Rust engine tests, builds the native JNI libraries
+  for all ABIs, then runs Kotlin unit tests (stream selection, page state, update
+  verification, request types, data URLs and adblock script building), lint and the debug
+  build plus Node navigation/adblock-runtime tests (`npm ci && npm run test:nav` with
+  jsdom); Dependabot covers Gradle, npm and GitHub Actions with ignores for
+  TV-14/minSdk-23-incompatible versions.
 - The local pages (home, blocked, error) are loaded via `loadDataWithBaseURL`. Their
-  buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` – there is no
-  `addJavascriptInterface` bridge.
+  buttons are `tvhome://…` links intercepted in `shouldOverrideUrlLoading` and do not
+  rely on a JavaScript bridge.
 - `NavScript` and `BridgeScript` are registered as document-start scripts for all
   frames (`*`) and therefore also work in cross-origin iframes of embedded
   players. `usesCleartextTraffic` is enabled so pages without TLS also work; the blocker,
   popup blocking, and scheme blocking remain unaffected.
 - The blocked-request counter is persisted in app settings as a total across sessions, is
   shown identically in the toolbar status and home-page footer, and can be reset in the
-  protection dialog. The filter update button in the protection dialog downloads `adaway.org/hosts.txt`
-  (fallback: `StevenBlack/hosts`) over HTTPS only (redirects are validated and must stay
-  HTTPS) and stores the validated rules in `filesDir/filter_hosts.txt`. The
-  same update runs automatically in the background at app start when protection is enabled
-  and the last successful update is missing or older than 24 hours. The built-in list always
-  remains active while protection is enabled.
+  protection dialog.
+- Ad blocking uses two layers while enabled: the native `adblock-rust` engine (`adblock-jni`)
+  and the Kotlin hosts fallback. The engine is compiled from the downloaded filter lists
+  (`filesDir/adblock/lists/*`, plus Brave's `resources.json` for scriptlets and redirects)
+  and cached as a flatbuffer in `filesDir/adblock/engine.dat`; startup loads the cache on a
+  background thread, falling back to rebuilding from stored lists and then to the hosts
+  list until the engine is ready. Updates download all list files over HTTPS (redirects
+  validated and restricted to HTTPS), compile a new engine off the main thread and swap it
+  in atomically; on any failure the previous engine stays active. The built-in
+  `blocklist.txt`, legacy `filter_hosts.txt` and the updated `stevenblack.hosts` remain as
+  host fallback. Updates run automatically at app start when protection is enabled and the
+  last successful update is missing/older than 24 hours or no native engine cache exists,
+  and manually via the shield dialog.
+- Network requests are checked in `shouldInterceptRequest` with the request URL, source
+  URL, method and a resource type inferred from `Sec-Fetch-Dest`, `Accept` and the URL
+  extension (`RequestTypes`); main-frame navigations are checked as `document` in
+  `shouldOverrideUrlLoading` too. `$redirect` results are decoded from their `data:` URL and
+  returned directly as a `WebResourceResponse`. For each host, a document-start script
+  embeds the URL-specific cosmetic selectors, procedural actions and scriptlets returned by
+  `url_cosmetic_resources` (so scriptlets do not depend on `unsafe-eval`); the runtime
+  applies hide selectors and procedural filters, observes dynamic DOM changes and asks the
+  native engine for generic class/id rules lazily through the bridge. `$removeparam`/URL
+  rewrite results are currently not applied because WebView interception cannot rewrite
+  page navigation URLs.
+- The blocked-request counter, home stats and shield dialog show the active rule count and
+  engine status (native engine or hosts fallback).
 - The in-app updater queries GitHub's latest release API on startup, on demand from the
   toolbar update button or the home note, and retries failed checks after 10 minutes; it
   compares the release tag with the
@@ -245,12 +293,19 @@ app/src/main/res/                    layout, icons, theme, TV banner, launcher i
   host (so they cannot impersonate local pages or trigger `tvhome://` actions); update
   downloads and redirects are restricted to HTTPS and verified against the SHA-256 digest
   from the GitHub release API. WebView file/content access is disabled, SSL errors cancel
-  the connection, non-HTTP(S) schemes and popups are blocked, and no JavaScript bridge is
-  exposed to web pages.
+  the connection, and non-HTTP(S) schemes and popups are blocked. The only JavaScript
+  bridge exposed to web pages is `AdblockBridge`: it has a random per-process name, is
+  token-gated, has input size limits and only returns matching cosmetic selectors for
+  class/id names passed by the page's document-start runtime; it exposes no browser or
+  native capabilities.
 - Anti-adblock and player detection logic is intentionally generic (no site- or
   domain-specific rules).
 - Popup blocking is strict: pages that use `window.open` for legitimate purposes (e.g.
   OAuth login or player themes) may not work as a result.
+- Server-side stitched ads (SSAI) inside HLS/DASH streams and ads baked into video frames
+  cannot be blocked by a page-level blocker; cosmetic/scriptlet filtering and `$removeparam`
+  need a WebView-supported injection/rewrite path and may be less complete than a
+  DNS-level blocker on sites that actively detect or obfuscate ads.
 - Built-in player: stream URLs are collected from WebView media requests (manifests and
   containers; HLS/DASH segments and init fragments are skipped and manifests are protected
   from eviction) and from direct video sources in the document. Media3/ExoPlayer plays

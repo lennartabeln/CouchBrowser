@@ -45,10 +45,10 @@
     <string name="tip_update">App update – check for a newer version</string>
 
     <string name="shield_title">Ad &amp; Popup Blocker</string>
-    <string name="shield_block_ads">Block ad and tracking domains</string>
+    <string name="shield_block_ads">Block ads, trackers and page overlays</string>
     <plurals name="shield_info">
-        <item quantity="one">Active: %1$d filter rule\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
-        <item quantity="other">Active: %1$d filter rules\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
+        <item quantity="one">Active: %1$d filter rule\nEngine: Brave adblock-rust (network, cosmetic, scriptlets)\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
+        <item quantity="other">Active: %1$d filter rules\nEngine: Brave adblock-rust (network, cosmetic, scriptlets)\nBlocked requests: %2$d\nPopups (window.open / target=_blank): blocked\nAnti-adblock detection: suppressed</item>
     </plurals>
     <string name="shield_update">Update filters</string>
     <string name="shield_updating">Updating filters…</string>
@@ -56,11 +56,12 @@
     <string name="shield_counter_reset">Blocked-request counter reset</string>
     <string name="shield_close">Close</string>
     <plurals name="shield_update_ok">
-        <item quantity="one">%1$d rule downloaded. Total active: %2$d</item>
-        <item quantity="other">%1$d rules downloaded. Total active: %2$d</item>
+        <item quantity="one">%1$d filter list updated. %2$d rules active</item>
+        <item quantity="other">%1$d filter lists updated. %2$d rules active</item>
     </plurals>
     <string name="shield_update_failed">Update failed: %1$s</string>
-    <string name="shield_rules_source">Source: adaway.org/hosts.txt (fallback: StevenBlack/hosts)</string>
+    <string name="shield_rules_source">Sources: AdGuard DNS, HaGeZi PRO/LIGHT, StevenBlack, EasyList, EasyPrivacy, uBlock Origin &amp; Brave lists; scriptlets/redirects from Brave adblock-resources. Engine: Brave adblock-rust.</string>
+    <string name="shield_rules_source_fallback">Native engine not loaded yet (hosts fallback active). Update filters to download the full filter set.</string>
     <plurals name="shield_status">
         <item quantity="one">Ad &amp; popup blocker: %1$s · %2$d filter rule · blocked requests: %3$d</item>
         <item quantity="other">Ad &amp; popup blocker: %1$s · %2$d filter rules · blocked requests: %3$d</item>

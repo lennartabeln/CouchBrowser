@@ -84,6 +84,10 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URLEncoder
 import java.util.Collections
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -222,6 +226,15 @@ class MainActivity : Activity() {
     private var tooltipAnchor: View? = null
     private var localPage = LocalPage.NONE
     private var currentUrl = ""
+    @Volatile
+    private var pageUrlForRequests = ""
+    private var adblockRuntimeJs = ""
+    @Volatile
+    private var adblockBridgeName = ""
+    @Volatile
+    private var adblockBridgeToken = ""
+    private val siteScripts: MutableSet<String> =
+        Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private var cursorX = 0f
     private var cursorY = 0f
     private var clickPending = false
@@ -331,6 +344,13 @@ class MainActivity : Activity() {
 
         configureWebView()
         wireToolbar()
+        blocker.start {
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                applyHomeStats()
+                if (toolbarVisible) updateToolbar(forceUrl = false)
+            }
+        }
 
         syncOverlayVisibility()
 
@@ -355,11 +375,20 @@ class MainActivity : Activity() {
     }
 
     private fun maybeAutoUpdateFilters() {
-        if (!blocker.enabled || !blocker.isUpdateDue()) return
+        if (!blocker.needsUpdate()) return
         if (!filterUpdateRunning.compareAndSet(false, true)) return
         Thread {
             try {
-                blocker.updateFromNetwork()
+                blocker.awaitInitialLoadComplete()
+                if (Thread.currentThread().isInterrupted) return@Thread
+                val result = blocker.updateFromNetwork()
+                if (result.ok) {
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        applyHomeStats()
+                        if (toolbarVisible) updateToolbar(forceUrl = false)
+                    }
+                }
             } catch (_: Exception) {
             } finally {
                 filterUpdateRunning.set(false)
@@ -415,6 +444,23 @@ class MainActivity : Activity() {
             startDownload(url, userAgent, contentDisposition, mimetype)
         }
 
+        adblockRuntimeJs = try {
+            assets.open("adblock_runtime.js").bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            ""
+        }
+        val nonce = UUID.randomUUID().toString().replace("-", "")
+        adblockBridgeName = "__couchAdblockBridge_$nonce"
+        adblockBridgeToken = UUID.randomUUID().toString().replace("-", "")
+        try {
+            webView.addJavascriptInterface(
+                AdblockBridge(blocker, adblockBridgeToken),
+                adblockBridgeName
+            )
+        } catch (_: Throwable) {
+            adblockBridgeToken = ""
+        }
+
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
                 WebViewCompat.addDocumentStartJavaScript(webView, DOCUMENT_START_JS, setOf("*"))
@@ -428,6 +474,67 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Registers the adblock-rust cosmetic/scriptlet runtime for one host before
+     * its document starts. Called from WebView's request thread, so the actual
+     * WebView registration is marshalled to the UI thread.
+     */
+    private fun maybeAddSiteScript(pageUrl: String) {
+        if (!blocker.enabled || !blocker.engineReady) return
+        if (adblockRuntimeJs.isBlank() || adblockBridgeName.isBlank()) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val host = try {
+            Uri.parse(pageUrl).host?.lowercase()
+        } catch (_: Exception) {
+            null
+        }
+        if (host.isNullOrBlank() || host.equals(LOCAL_HOST, ignoreCase = true)) return
+        if (host in siteScripts) return
+        val cosmetic = try {
+            blocker.cosmeticForUrl(pageUrl)
+        } catch (_: Throwable) {
+            ""
+        }
+        if (cosmetic.isBlank()) return
+        val script = try {
+            AdblockScript.build(
+                adblockRuntimeJs,
+                cosmetic,
+                adblockBridgeName,
+                adblockBridgeToken
+            )
+        } catch (_: Throwable) {
+            ""
+        }
+        if (script.isBlank()) return
+        if (!siteScripts.add(host)) return
+
+        val latch = CountDownLatch(1)
+        val outcome = AtomicInteger(0)
+        runOnUiThread {
+            try {
+                if (!isFinishing && !isDestroyed) {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        webView,
+                        script,
+                        setOf("https://$host", "http://$host")
+                    )
+                    outcome.set(1)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                latch.countDown()
+            }
+        }
+        var completed = false
+        try {
+            completed = latch.await(2, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        if (completed && outcome.get() == 0) siteScripts.remove(host)
+    }
+
     private inner class BrowserClient : WebViewClient() {
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -435,18 +542,41 @@ class MainActivity : Activity() {
             val scheme = url.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") return null
             val host = url.host ?: return null
-            if (blocker.isBlocked(host)) {
+            val urlString = url.toString()
+            val isMainFrame = request.isForMainFrame
+            val headers = request.requestHeaders.orEmpty()
+            val requestType = if (isMainFrame) {
+                "document"
+            } else {
+                RequestTypes.classify(false, urlString, headers)
+            }
+            val isDocument = isMainFrame || requestType == "sub_frame"
+            if (isDocument) blocker.awaitInitialLoad()
+
+            val method = request.method?.takeIf { it.isNotBlank() } ?: "GET"
+            val sourceUrl = if (isMainFrame) {
+                urlString
+            } else {
+                sourceUrlFor(headers, urlString)
+            }
+            val decision = blocker.checkRequest(urlString, sourceUrl, requestType, method)
+            if (decision.isNotEmpty()) {
                 recordBlockedRequest()
-                return if (request.isForMainFrame) {
+                if (decision.startsWith("R")) {
+                    val payload = DataUrl.decode(decision.substring(1))
+                    if (payload != null) return dataResponse(payload)
+                }
+                return if (isMainFrame) {
                     htmlResponse(LocalPages.renderBlocked(host))
                 } else {
                     blockedSubresourceResponse(url)
                 }
             }
+            if (isDocument) maybeAddSiteScript(urlString)
             if (isDirectMediaRequest(url, request)) {
                 val now = SystemClock.elapsedRealtime()
                 lastMediaRequestAt.set(now)
-                val mediaUrl = url.toString()
+                val mediaUrl = urlString
                 if (!isMediaSegmentUrl(url) && mediaCandidateScore(mediaUrl) < 50) {
                     rememberMediaUrl(mediaUrl, now)
                 }
@@ -470,6 +600,7 @@ class MainActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             val startedUrl = url ?: return
             currentUrl = startedUrl
+            pageUrlForRequests = startedUrl
             localPage = classify(startedUrl)
             if (localPage == LocalPage.NONE) {
                 cancelPendingNativeOpen()
@@ -550,6 +681,7 @@ class MainActivity : Activity() {
             if (!url.isNullOrEmpty()) {
                 val changed = !samePageUrl(url, currentUrl)
                 currentUrl = url
+                pageUrlForRequests = url
                 localPage = classify(url)
                 if (localPage == LocalPage.NONE &&
                     (url.startsWith("http://") || url.startsWith("https://"))
@@ -730,7 +862,24 @@ class MainActivity : Activity() {
                 else -> LocalPage.NONE
             }
         }
-        return if (blocker.isBlocked(uri?.host)) LocalPage.BLOCKED else LocalPage.NONE
+        val scheme = uri?.scheme?.lowercase()
+        return if ((scheme == "http" || scheme == "https") && blocker.blocksNavigation(url)) {
+            LocalPage.BLOCKED
+        } else {
+            LocalPage.NONE
+        }
+    }
+
+    private fun sourceUrlFor(headers: Map<String, String>, fallback: String): String {
+        for ((key, value) in headers) {
+            if (key.equals("Referer", ignoreCase = true) &&
+                (value.startsWith("http://") || value.startsWith("https://"))
+            ) {
+                return value
+            }
+        }
+        val page = pageUrlForRequests
+        return if (page.startsWith("http://") || page.startsWith("https://")) page else fallback
     }
 
     /**
@@ -765,7 +914,7 @@ class MainActivity : Activity() {
             return true
         }
 
-        if (blocker.isBlocked(host)) {
+        if (blocker.blocksNavigation(uri.toString())) {
             recordBlockedRequest()
             if (isMainFrame) {
                 toast(getString(R.string.blocked_toast, host))
@@ -837,7 +986,7 @@ class MainActivity : Activity() {
             showErrorPage(url, getString(R.string.invalid_url))
             return
         }
-        if (blocker.isBlocked(host)) {
+        if (blocker.blocksNavigation(url)) {
             recordBlockedRequest()
             toast(getString(R.string.blocked_toast, host))
             showBlockedPage(host)
@@ -851,6 +1000,7 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.NONE
         currentUrl = url
+        pageUrlForRequests = url
         if (resetScroll) {
             pendingScrollRestoreUrl = null
             pendingScrollRestoreY = 0
@@ -907,6 +1057,7 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.HOME
         currentUrl = HOME_URL
+        pageUrlForRequests = HOME_URL
         pendingScrollRestoreUrl = null
         pendingScrollRestoreY = 0
         clearLastPage()
@@ -1067,7 +1218,8 @@ class MainActivity : Activity() {
         }
         dialog.show()
         syncOverlayVisibility()
-        firstAction?.post { firstAction?.requestFocus() }
+        val focusTarget = firstAction
+        focusTarget?.post { focusTarget.requestFocus() }
     }
 
     private fun removeBookmarkByUrl(url: String) {
@@ -1092,6 +1244,7 @@ class MainActivity : Activity() {
         hideToolbar()
         localPage = LocalPage.BLOCKED
         currentUrl = BLOCKED_URL
+        pageUrlForRequests = BLOCKED_URL
         webView.loadDataWithBaseURL(
             BLOCKED_URL,
             LocalPages.renderBlocked(host),
@@ -1104,6 +1257,7 @@ class MainActivity : Activity() {
     private fun showErrorPage(failedUrl: String, description: String) {
         localPage = LocalPage.ERROR
         currentUrl = ERROR_URL
+        pageUrlForRequests = ERROR_URL
         progressBar.visibility = View.GONE
         webView.loadDataWithBaseURL(
             ERROR_URL,
@@ -1122,6 +1276,22 @@ class MainActivity : Activity() {
             "OK",
             mapOf("Cache-Control" to "no-store"),
             ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    /** Response for `$redirect` resources (data: URLs from adblock-rust). */
+    private fun dataResponse(payload: DataUrlPayload): WebResourceResponse {
+        return WebResourceResponse(
+            payload.mimeType,
+            payload.charset ?: "utf-8",
+            200,
+            "OK",
+            mapOf(
+                "Cache-Control" to "no-store",
+                "Access-Control-Allow-Origin" to "*",
+                "Timing-Allow-Origin" to "*"
+            ),
+            ByteArrayInputStream(payload.bytes)
         )
     }
 
@@ -1681,7 +1851,6 @@ class MainActivity : Activity() {
         )
 
         val source = TextView(this).apply {
-            text = getString(R.string.shield_rules_source)
             textSize = 13f
             setTextColor(Color.parseColor("#7F93A8"))
             setPadding(0, dp(10f).toInt(), 0, 0)
@@ -1695,6 +1864,10 @@ class MainActivity : Activity() {
                 rules,
                 rules,
                 blockedRequests.get()
+            )
+            source.text = getString(
+                if (blocker.engineReady) R.string.shield_rules_source
+                else R.string.shield_rules_source_fallback
             )
         }
         refreshInfo()
@@ -1737,9 +1910,9 @@ class MainActivity : Activity() {
                     val message = if (result.ok) {
                         resources.getQuantityString(
                             R.plurals.shield_update_ok,
-                            result.downloaded,
-                            result.downloaded,
-                            result.total
+                            result.sources,
+                            result.sources,
+                            result.rules
                         )
                     } else {
                         getString(R.string.shield_update_failed, result.error ?: "?")
