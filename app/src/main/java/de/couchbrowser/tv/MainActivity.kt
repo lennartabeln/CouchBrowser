@@ -571,7 +571,8 @@ class MainActivity : Activity() {
 
     private fun updateShieldButton() {
         val enabled = blocker.enabled
-        btnShield.alpha = if (enabled) 1f else 0.35f
+        btnShield.alpha = 1f
+        btnShield.setImageResource(if (enabled) R.drawable.ic_shield else R.drawable.ic_shield_off)
         btnShield.contentDescription =
             getString(if (enabled) R.string.cd_shield_on else R.string.cd_shield_off)
     }

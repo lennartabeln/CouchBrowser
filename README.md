@@ -272,7 +272,8 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   all per-host cosmetic/scriptlet scripts, stops suppressing JavaScript dialogs and
   allows popups again, and toggling reloads the current remote page so the change applies
   immediately. Re-enabling registers the scripts again and lets the next page load inject
-  cosmetic rules from the active engine. The button's icon state, tooltip and
+  cosmetic rules from the active engine. The button switches between the normal shield
+  and a crossed-out shield icon (instead of only dimming), and its tooltip and
   accessibility label reflect the active state.
 - Network requests are checked in `shouldInterceptRequest` with the request URL, source
   URL, method and a resource type inferred from `Sec-Fetch-Dest`, `Accept` and the URL
