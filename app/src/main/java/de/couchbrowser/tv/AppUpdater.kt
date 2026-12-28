@@ -1,6 +1,7 @@
 package de.couchbrowser.tv
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -25,6 +26,11 @@ class AppUpdater(context: Context) {
         val apkSize: Long,
         val apkSha256: String,
         val htmlUrl: String
+    )
+
+    data class VersionNotes(
+        val versionName: String,
+        val notes: String
     )
 
     data class CheckResult(
@@ -58,16 +64,39 @@ class AppUpdater(context: Context) {
                     return CheckResult(false, null, "HTTP $code")
                 }
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val json = JSONObject(body)
-                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                val array = JSONArray(body)
+                if (array.length() == 0) {
+                    return CheckResult(false, null, "No published release found")
+                }
+                var hadPublished = false
+                var latestVersion = ""
+                var latestTag = ""
+                var latestJson: JSONObject? = null
+                val published = ArrayList<VersionNotes>()
+                for (i in 0 until array.length()) {
+                    val json = array.optJSONObject(i) ?: continue
+                    if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                        continue
+                    }
+                    hadPublished = true
+                    val tag = json.optString("tag_name").trim()
+                    val version = tag.removePrefix("v").removePrefix("V").trim()
+                    if (version.isEmpty()) continue
+                    published.add(VersionNotes(version, json.optString("body").trim()))
+                    if (latestJson == null || compareVersions(version, latestVersion) > 0) {
+                        latestJson = json
+                        latestVersion = version
+                        latestTag = tag
+                    }
+                }
+                val latest = latestJson
+                if (latest == null) {
+                    if (hadPublished) {
+                        return CheckResult(false, null, "Release has no version tag")
+                    }
                     return CheckResult(true, null, null)
                 }
-                val tag = json.optString("tag_name").trim()
-                val version = tag.removePrefix("v").removePrefix("V").trim()
-                if (version.isEmpty()) {
-                    return CheckResult(false, null, "Release has no version tag")
-                }
-                val assets = json.optJSONArray("assets")
+                val assets = latest.optJSONArray("assets")
                 var apkUrl: String? = null
                 var apkName = ""
                 var apkSize = 0L
@@ -116,18 +145,20 @@ class AppUpdater(context: Context) {
                     return CheckResult(false, null, "Release asset has no SHA-256 digest")
                 }
 
+                val currentVersion = currentVersionName()
+                val newer = compareVersions(latestVersion, currentVersion) > 0
+                if (!newer) return CheckResult(true, null, null)
                 val release = Release(
-                    versionName = version,
-                    tagName = tag,
-                    notes = json.optString("body").trim(),
+                    versionName = latestVersion,
+                    tagName = latestTag,
+                    notes = combineReleaseNotes(published, currentVersion, latestVersion),
                     apkUrl = apkUrl,
                     apkName = apkName,
                     apkSize = apkSize,
                     apkSha256 = apkSha256,
-                    htmlUrl = json.optString("html_url")
+                    htmlUrl = latest.optString("html_url")
                 )
-                val newer = compareVersions(version, currentVersionName()) > 0
-                CheckResult(true, if (newer) release else null, null)
+                CheckResult(true, release, null)
             } finally {
                 connection.disconnect()
             }
@@ -266,7 +297,7 @@ class AppUpdater(context: Context) {
         const val GITHUB_OWNER = "lennartabeln"
         const val GITHUB_REPO = "CouchBrowser"
         const val RELEASES_API_URL =
-            "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+            "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=100"
         private const val MAX_REDIRECTS = 5
         private const val MAX_DOWNLOAD_BYTES = 200L * 1024L * 1024L
         private val HEX_SHA256 = Regex("^[0-9a-f]{64}$")
@@ -288,6 +319,47 @@ class AppUpdater(context: Context) {
                 if (left != right) return left.compareTo(right)
             }
             return 0
+        }
+
+        /**
+         * Builds a compact changelog covering every release strictly newer than
+         * [currentVersion] up to the newest [latestVersion], newest first.
+         */
+        internal fun combineReleaseNotes(
+            entries: List<VersionNotes>,
+            currentVersion: String,
+            latestVersion: String
+        ): String {
+            val selected = entries
+                .filter { entry ->
+                    entry.notes.isNotBlank() &&
+                        compareVersions(entry.versionName, currentVersion) > 0 &&
+                        compareVersions(entry.versionName, latestVersion) <= 0
+                }
+                .sortedWith { a, b -> compareVersions(b.versionName, a.versionName) }
+            val sections = ArrayList<String>()
+            for (entry in selected) {
+                val cleaned = cleanReleaseNotes(entry.notes)
+                if (cleaned.isNotBlank()) {
+                    sections.add("Version ${entry.versionName}\n$cleaned")
+                }
+            }
+            return sections.joinToString("\n\n")
+        }
+
+        private fun cleanReleaseNotes(raw: String): String {
+            val lines = raw.replace("\r\n", "\n").replace('\r', '\n').trim().lines()
+            val kept = lines.filterNot { line ->
+                val trimmed = line.trim()
+                trimmed.equals("## What's changed", ignoreCase = true) ||
+                    trimmed.startsWith("**Full Changelog**") ||
+                    Regex(
+                        "^Couch Browser .+ is available to existing installs via the in-app updater\\.?$"
+                    ).matches(trimmed)
+            }
+            return kept.joinToString("\n")
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
         }
     }
 }

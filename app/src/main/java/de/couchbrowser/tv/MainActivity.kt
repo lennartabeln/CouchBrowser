@@ -2220,9 +2220,9 @@ class MainActivity : Activity() {
         text = Regex("__(.+?)__").replace(text, "$1")
         text = Regex("`([^`]+)`").replace(text, "$1")
         text = Regex("(?m)^#{1,6}\\s*").replace(text, "")
-        text = Regex("(?m)^\\s*[*+]\\s+").replace(text, "• ")
+        text = Regex("(?m)^\\s*[*+-]\\s+").replace(text, "• ")
         text = text.replace(Regex("\\n{3,}"), "\n\n")
-        return text.take(1500)
+        return if (text.length > 8000) text.take(8000).trimEnd() + "…" else text
     }
 
     private fun bindUpdateUpToDate() {

@@ -165,8 +165,7 @@ workflow run it automatically). The initial filter snapshot is committed as
 `app/src/main/assets/adblock_seed.zip`; run `./scripts/build-adblock-seed.sh` to refresh
 it from the current upstream lists.
 
-The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`
-(already built and additionally placed as `CouchBrowser-debug.apk` in the project folder).
+The finished debug APK is located at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Releases and in-app updates
 
@@ -182,9 +181,12 @@ The tag's version (without the leading `v`) is passed to Gradle as `versionName`
 `versionCode` is derived from it (`major * 10000 + minor * 100 + patch`). The workflow
 builds `app-release.apk`, publishes it as `CouchBrowser.apk` on the GitHub release, and
 generates release notes from the commit subjects since the previous tag. The in-app
-updater always reads the latest release from
-`https://api.github.com/repos/lennartabeln/CouchBrowser/releases/latest` and prefers the
-`CouchBrowser.apk` asset.
+updater reads the published releases from
+`https://api.github.com/repos/lennartabeln/CouchBrowser/releases?per_page=100`, picks the
+newest version and prefers the `CouchBrowser.apk` asset. The update dialog aggregates the
+release notes of every version strictly newer than the installed version up to the
+newest one (generated "What's changed"/changelog boilerplate removed) so users can see
+everything added since their last update.
 
 For updates to install over an existing installation, every release must be signed with
 the same stable key. Add these repository secrets in GitHub (Settings → Secrets and
