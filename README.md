@@ -362,16 +362,19 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   DNS-level blocker on sites that actively detect or obfuscate ads.
 - Built-in player: stream URLs are collected from WebView media requests (manifests and
   containers; HLS/DASH segments and init fragments are skipped and manifests are protected
-  from eviction) and from `<video>`/`<audio>` elements across all frames via a
-  `BridgeScript` message query, including frame path, selected iframe URL, duration,
-  load/error state, visibility and dimensions. `MediaSelection` deduplicates and ranks
-  the merged candidates so streams from the currently selected iframe win and
-  unloaded/stub/short clips (excluding detected livestreams) are pushed down; a picker
-  dialog lists all candidates when
-  more than one exists. Media3/ExoPlayer plays the choice with WebView cookies, User-Agent
-  and Referer headers. Playback position and play/pause state are queried from all frames
-  via `BridgeScript` and returned with `setTime`; finished/ended page videos restart from
-  the beginning. Pending opens (including the picker dialog) are tied to a navigation
+  from eviction) and via a `BridgeScript` message query across all frames. That query
+  inspects `<video>`/`<audio>` elements including open shadow roots, plus player config
+  attributes, inline scripts and resource entries for HLS/DASH manifest URLs (for example
+  when a player keeps its real stream in an MSE/blob element but exposes the manifest in
+  its configuration), including frame path, selected iframe URL, duration, load/error
+  state, visibility and dimensions. Extracted manifest URLs are bounded and only HTTP(S)
+  URLs are accepted. `MediaSelection` deduplicates and ranks the merged candidates so
+  streams from the currently selected iframe win and unloaded/stub/short clips (excluding
+  detected livestreams) are pushed down; a picker dialog lists all candidates when more
+  than one exists. Media3/ExoPlayer plays the choice with WebView cookies, User-Agent and
+  Referer headers. Playback position and play/pause state are queried from all frames via
+  `BridgeScript` and returned with `setTime`; finished/ended page videos restart from the
+  beginning. Pending opens (including the picker dialog) are tied to a navigation
   generation and canceled on page changes/background, with page playback restored on
   cancel/error. Color buttons are handled in the Activity's `dispatchKeyEvent`.
 - Direct and pointer control replace native focus navigation within web pages. Players

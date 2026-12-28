@@ -309,6 +309,42 @@ class MediaSelectionTest {
     }
 
     @Test
+    fun rankMediaOptionsPrefersExtractedManifestOverStubInSelectedIframe() {
+        val snapshot = MediaQuerySnapshot(
+            selectedFramePath = listOf(0),
+            selectedFrameUrls = listOf("https://ok.ru/videoembed/16456485243539"),
+            items = listOf(
+                DomMediaCandidate(
+                    url = "https://st-ok.cdn-vk.ru/res/i/video/stub.mp4",
+                    frameUrl = "https://ok.ru/videoembed/16456485243539",
+                    framePath = listOf(0),
+                    tag = "video",
+                    durationSec = 1.021678,
+                    currentTime = 1.021678,
+                    paused = true,
+                    ended = true,
+                    readyState = 4,
+                    visible = false,
+                    area = 0.0,
+                    viewportArea = 297360.0
+                ),
+                DomMediaCandidate(
+                    url = "https://ok6-1.vkuser.net/video.m3u8?cmd=videoPlayerCdn",
+                    frameUrl = "https://ok.ru/videoembed/16456485243539",
+                    framePath = listOf(0),
+                    tag = "manifest"
+                )
+            )
+        )
+        val options = MediaSelection.rankMediaOptions(snapshot, emptyList(), nowElapsedMs = 10_000L)
+        assertEquals("https://ok6-1.vkuser.net/video.m3u8?cmd=videoPlayerCdn", options[0].url)
+        assertFalse(options[0].fromDom)
+        assertTrue(options[0].inSelectedFrame)
+        assertEquals("https://st-ok.cdn-vk.ru/res/i/video/stub.mp4", options[1].url)
+        assertTrue(MediaSelection.isShortClip(options[1]))
+    }
+
+    @Test
     fun rankMediaOptionsDoesNotTreatLiveStreamsAsShortClips() {
         val snapshot = MediaQuerySnapshot(
             items = listOf(

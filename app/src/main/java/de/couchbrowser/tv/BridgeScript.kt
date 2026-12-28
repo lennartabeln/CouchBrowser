@@ -149,9 +149,35 @@ internal object BridgeScript {
     } catch (e) { return false; }
   }
 
+  function collectMediaDeep(videoOnly) {
+    var out = [];
+    var queue = [document];
+    var roots = 0;
+    var scanned = 0;
+    while (queue.length && roots < 24) {
+      var root = queue.shift();
+      roots++;
+      var sel = videoOnly ? 'video' : 'video,audio';
+      try {
+        var nodes = root.querySelectorAll(sel);
+        for (var i = 0; i < nodes.length; i++) out.push(nodes[i]);
+      } catch (eNodes) {}
+      if (scanned >= 4000) continue;
+      try {
+        var all = root.querySelectorAll('*');
+        for (var j = 0; j < all.length && scanned < 4000; j++) {
+          scanned++;
+          var el = all[j];
+          if (el && el.shadowRoot) queue.push(el.shadowRoot);
+        }
+      } catch (eAll) {}
+    }
+    return out;
+  }
+
   function bestVideo() {
     try {
-      var vs = document.querySelectorAll('video');
+      var vs = collectMediaDeep(true);
       var i, v, r;
       for (i = 0; i < vs.length; i++) {
         v = vs[i];
@@ -228,8 +254,7 @@ internal object BridgeScript {
     var vw = window.innerWidth || 1;
     var vh = window.innerHeight || 1;
     var viewportArea = vw * vh;
-    var nodes = [];
-    try { nodes = document.querySelectorAll('video,audio'); } catch (eNodes) {}
+    var nodes = collectMediaDeep(false);
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       var url = '';
@@ -273,6 +298,111 @@ internal object BridgeScript {
         viewportArea: viewportArea,
         videoWidth: Number(el.videoWidth) || 0,
         videoHeight: Number(el.videoHeight) || 0
+      });
+    }
+    function decodeConfigText(value) {
+      var s = String(value || '');
+      s = s.replace(/\\u0026/gi, '&').replace(/\\u003d/gi, '=').replace(/\\u003f/gi, '?');
+      s = s.replace(/\\\//g, '/').replace(/&amp;/g, '&');
+      return s;
+    }
+    function isManifestCandidateUrl(url) {
+      if (!/^https?:\/\//i.test(url)) return false;
+      var clean = String(url).split('#')[0].split('?')[0].toLowerCase();
+      return /\.(m3u8|mpd|m3u)$/.test(clean);
+    }
+    function extractManifestUrlsFromText(raw) {
+      var found = [];
+      var localSeen = {};
+      function remember(u) {
+        if (found.length >= 16) return;
+        var s = String(u || '').trim();
+        if (!s) return;
+        s = s.replace(/[)}\]"'<>]+$/, '');
+        if (!/^https?:\/\//i.test(s)) return;
+        if (!isManifestCandidateUrl(s)) return;
+        if (localSeen[s]) return;
+        localSeen[s] = true;
+        found.push(s);
+      }
+      var s = decodeConfigText(raw).slice(0, 200000);
+      var re = /https?:\/\/[^\s"'<>\\]+/g;
+      var m;
+      while ((m = re.exec(s))) {
+        var candidate = m[0].replace(/&amp;/g, '&').replace(/[),.;]+$/, '');
+        if (isManifestCandidateUrl(candidate)) remember(candidate);
+      }
+      var keyRe = /["']?(hlsManifestUrl|hlsUrl|hls_url|dashManifestUrl|dashUrl|dash_url|manifestUrl|manifest_url|playlistUrl)["']?\s*[:=]\s*["']([^"']+)["']/gi;
+      while ((m = keyRe.exec(s))) {
+        if (found.length >= 16) break;
+        var ku = decodeConfigText(m[2]);
+        if (/^https?:\/\//i.test(ku)) {
+          if (localSeen[ku]) continue;
+          localSeen[ku] = true;
+          found.push(ku);
+        }
+      }
+      return found;
+    }
+    var manifestUrls = [];
+    var manifestSeen = {};
+    function addManifest(u) {
+      if (manifestUrls.length >= 16) return;
+      var s = String(u || '').trim();
+      if (!s || manifestSeen[s]) return;
+      if (!/^https?:\/\//i.test(s)) return;
+      manifestSeen[s] = true;
+      manifestUrls.push(s);
+    }
+    try {
+      var cfgNodes = document.querySelectorAll('[data-options],[data-config],[data-player-config],[data-player],[data-video-config],[data-video],[data-movie-options]');
+      for (var ci = 0; ci < cfgNodes.length; ci++) {
+        var attrs = cfgNodes[ci].attributes || [];
+        for (var ai = 0; ai < attrs.length; ai++) {
+          var av = String(attrs[ai].value || '');
+          if (av.indexOf('http') < 0) continue;
+          var found = extractManifestUrlsFromText(av);
+          for (var fi = 0; fi < found.length; fi++) addManifest(found[fi]);
+        }
+      }
+      var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+      for (var pi = 0; pi < entries.length; pi++) {
+        var pu = String(entries[pi].name || '');
+        if (isManifestCandidateUrl(pu)) addManifest(pu);
+      }
+      if (!manifestUrls.length) {
+        var scripts = document.querySelectorAll('script');
+        var scannedChars = 0;
+        for (var si = 0; si < scripts.length && scannedChars < 400000; si++) {
+          if (scripts[si].src) continue;
+          var st = String(scripts[si].textContent || '');
+          if (!st || st.indexOf('http') < 0) continue;
+          scannedChars += st.length;
+          var sf = extractManifestUrlsFromText(st);
+          for (var sfi = 0; sfi < sf.length; sfi++) addManifest(sf[sfi]);
+        }
+      }
+    } catch (eManifest) {}
+    for (var mi = 0; mi < manifestUrls.length; mi++) {
+      out.push({
+        __couchMediaReply: id,
+        url: manifestUrls[mi],
+        frameUrl: frameUrl,
+        framePath: path,
+        tag: 'manifest',
+        duration: 0,
+        live: false,
+        currentTime: 0,
+        paused: true,
+        ended: false,
+        readyState: 0,
+        networkState: 0,
+        hasError: false,
+        visible: false,
+        area: 0,
+        viewportArea: viewportArea,
+        videoWidth: 0,
+        videoHeight: 0
       });
     }
     return out;
@@ -747,7 +877,7 @@ internal object BridgeScript {
 
   function hasPlayingVideo() {
     try {
-      var vs = document.querySelectorAll('video');
+      var vs = collectMediaDeep(true);
       for (var i = 0; i < vs.length; i++) {
         if (vs[i] && !vs[i].paused && !vs[i].ended && vs[i].readyState > 0) return true;
       }
@@ -772,7 +902,7 @@ internal object BridgeScript {
       }
     } catch (e) {}
     try {
-      var vs = document.querySelectorAll('video');
+      var vs = collectMediaDeep(true);
       for (var i = 0; i < vs.length; i++) {
         vs[i].dispatchEvent(new MouseEvent('mouseleave', opts));
       }
@@ -783,7 +913,7 @@ internal object BridgeScript {
     try {
       var vw = window.innerWidth || 1;
       var vh = window.innerHeight || 1;
-      var vs = document.querySelectorAll('video');
+      var vs = collectMediaDeep(true);
       for (var i = 0; i < vs.length; i++) {
         var v = vs[i];
         if (!v || v.paused || v.ended || v.readyState <= 0) continue;

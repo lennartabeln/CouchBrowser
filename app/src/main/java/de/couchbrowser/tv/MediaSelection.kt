@@ -177,11 +177,12 @@ internal object MediaSelection {
         val byUrl = LinkedHashMap<String, MediaOption>()
         for (item in snapshot.items) {
             if (!isPlayableMediaUrl(item.url)) continue
+            val isManifest = item.tag.equals("manifest", ignoreCase = true)
             val inSelected = isFrameInSelectedPath(item.framePath, snapshot.selectedFramePath) ||
                 matchesSelectedFrameUrl(item.frameUrl, snapshot.selectedFrameUrls)
             val option = MediaOption(
                 url = item.url,
-                fromDom = true,
+                fromDom = !isManifest,
                 frameUrl = item.frameUrl,
                 framePath = item.framePath,
                 inSelectedFrame = inSelected,
