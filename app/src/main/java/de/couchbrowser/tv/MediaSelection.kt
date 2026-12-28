@@ -238,8 +238,60 @@ internal object MediaSelection {
                 .thenByDescending { it.capturedAt }
                 .thenBy { it.url }
         )
-        val withoutPlaceholders = ranked.filterNot { isPlaceholderOption(it) }
+        val withoutDerived = collapseDerivedHlsPlaylists(ranked)
+        val withoutPlaceholders = withoutDerived.filterNot { isPlaceholderOption(it) }
         return if (withoutPlaceholders.isNotEmpty()) withoutPlaceholders else ranked
+    }
+
+    /**
+     * HLS master playlists reference video variant and audio rendition
+     * playlists (for example master.m3u8 -> index-v1.m3u8 + index-a1.m3u8).
+     * Those child playlists are requested by the page as well and would
+     * otherwise appear as separate candidates (video-only / audio-only). If a
+     * master-like playlist exists for a host/directory, hide its non-master
+     * HLS siblings in that directory.
+     */
+    private fun collapseDerivedHlsPlaylists(options: List<MediaOption>): List<MediaOption> {
+        val masterDirs = HashSet<String>()
+        for (option in options) {
+            if (isMasterPlaylistUrl(option.url)) {
+                val key = hlsDirectoryKey(option.url)
+                if (key.isNotEmpty()) masterDirs.add(key)
+            }
+        }
+        if (masterDirs.isEmpty()) return options
+        return options.filter { option ->
+            if (!isHlsPlaylistUrl(option.url) || isMasterPlaylistUrl(option.url)) {
+                return@filter true
+            }
+            val key = hlsDirectoryKey(option.url)
+            key.isEmpty() || key !in masterDirs
+        }
+    }
+
+    private fun isHlsPlaylistUrl(url: String): Boolean {
+        val path = urlPath(url)
+        return path.endsWith(".m3u8") || path.endsWith(".m3u")
+    }
+
+    private fun isMasterPlaylistUrl(url: String): Boolean =
+        isHlsPlaylistUrl(url) && mediaCandidateScore(url) == 0
+
+    private fun hlsDirectoryKey(url: String): String {
+        val dir = urlPath(url).substringBeforeLast('/', "")
+        return try {
+            val uri = URI(url)
+            val scheme = uri.scheme?.lowercase() ?: return dir
+            val host = uri.host?.lowercase() ?: return dir
+            val port = if (uri.port > 0 && uri.port != 80 && uri.port != 443) {
+                ":" + uri.port
+            } else {
+                ""
+            }
+            "$scheme://$host$port$dir"
+        } catch (_: Exception) {
+            dir
+        }
     }
 
     /**

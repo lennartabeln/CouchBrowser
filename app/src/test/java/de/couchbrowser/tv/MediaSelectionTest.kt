@@ -387,6 +387,68 @@ class MediaSelectionTest {
     }
 
     @Test
+    fun rankMediaOptionsCollapsesMasterPlaylistWithAudioAndVideoChildren() {
+        val base = "https://usercontent-media-cdn-w6d2sbave59dwcfbycd1.latencywriter-uplink.com/" +
+            "engine/hls2-c/01/16744/y6rmxl0cvykm_,n,.urlset/"
+        val query = "?t=token&s=1798451057&e=14400"
+        val snapshot = MediaQuerySnapshot(
+            selectedFramePath = listOf(0),
+            selectedFrameUrls = listOf("https://brittanytotalunder.com/e/mc48laypy272"),
+            items = listOf(
+                DomMediaCandidate(
+                    url = base + "index-v1.m3u8" + query,
+                    frameUrl = "https://brittanytotalunder.com/e/mc48laypy272",
+                    framePath = listOf(0),
+                    tag = "manifest"
+                ),
+                DomMediaCandidate(
+                    url = base + "index-a1.m3u8" + query,
+                    frameUrl = "https://brittanytotalunder.com/e/mc48laypy272",
+                    framePath = listOf(0),
+                    tag = "manifest"
+                ),
+                DomMediaCandidate(
+                    url = base + "master.m3u8" + query,
+                    frameUrl = "https://brittanytotalunder.com/e/mc48laypy272",
+                    framePath = listOf(0),
+                    tag = "manifest"
+                )
+            )
+        )
+        val options = MediaSelection.rankMediaOptions(snapshot, emptyList(), nowElapsedMs = 10_000L)
+        assertEquals(1, options.size)
+        assertEquals(base + "master.m3u8" + query, options[0].url)
+        assertTrue(options[0].inSelectedFrame)
+    }
+
+    @Test
+    fun rankMediaOptionsKeepsSiblingPlaylistsWithoutMasterAndKeepsOtherDirectories() {
+        val siblingSnapshot = MediaQuerySnapshot(
+            items = listOf(
+                DomMediaCandidate(url = "https://cdn.test/a/index.m3u8", tag = "manifest"),
+                DomMediaCandidate(url = "https://cdn.test/a/backup.m3u8", tag = "manifest")
+            )
+        )
+        val siblings = MediaSelection.rankMediaOptions(siblingSnapshot, emptyList())
+        assertEquals(2, siblings.size)
+
+        val mixed = MediaSelection.rankMediaOptions(
+            snapshot = MediaQuerySnapshot(
+                items = listOf(
+                    DomMediaCandidate(url = "https://cdn.test/a/master.m3u8", tag = "manifest"),
+                    DomMediaCandidate(url = "https://cdn.test/a/video.m3u8", tag = "manifest"),
+                    DomMediaCandidate(url = "https://cdn.test/b/other.m3u8", tag = "manifest")
+                )
+            ),
+            captured = emptyList()
+        )
+        assertEquals(2, mixed.size)
+        assertTrue(mixed.any { it.url.endsWith("/master.m3u8") })
+        assertTrue(mixed.any { it.url.endsWith("/b/other.m3u8") })
+        assertTrue(mixed.none { it.url.endsWith("/a/video.m3u8") })
+    }
+
+    @Test
     fun rankMediaOptionsDoesNotTreatLiveStreamsAsShortClips() {
         val snapshot = MediaQuerySnapshot(
             items = listOf(

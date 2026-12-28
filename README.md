@@ -34,7 +34,9 @@ links. Only open websites for which you have permission to use them.
     deprioritized. Placeholder clips (unloaded/errored DOM media, hidden short clips such
     as `stub.mp4`, or clearly named placeholder files) are omitted from the picker when a
     real candidate remains; they stay only as a fallback if nothing else exists.
-    Livestreams are detected separately (`duration === Infinity` or a live
+    HLS master playlists collapse their same-directory video/audio child playlists so
+    variants such as video-only or audio-only renditions are not offered as separate
+    streams. Livestreams are detected separately (`duration === Infinity` or a live
     flag) and are never treated as short clips. Ended page videos restart from the
     beginning instead of resuming at the end. The last chosen speed
     is kept for the next video; livestreams start automatically at 1× speed and show a LIVE
@@ -373,7 +375,8 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   state, visibility and dimensions. Extracted manifest URLs are bounded and only HTTP(S)
   URLs are accepted. `MediaSelection` deduplicates and ranks the merged candidates so
   streams from the currently selected iframe win, placeholder clips are filtered out when
-  a real candidate exists, and unloaded/stub/short clips (excluding detected livestreams)
+  a real candidate exists, HLS child playlists are collapsed under their master playlist
+  in the same directory, and unloaded/stub/short clips (excluding detected livestreams)
   are pushed down; a picker dialog lists all remaining candidates when more
   than one exists and shows the same video/page title that the built-in player uses.
   Media3/ExoPlayer plays the choice with WebView cookies, User-Agent and Referer headers. Playback position and play/pause state are queried from all frames via
