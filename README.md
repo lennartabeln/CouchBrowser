@@ -31,7 +31,10 @@ links. Only open websites for which you have permission to use them.
     selection dialog opens with the recommended stream first and initially focused;
     candidates inside the currently selected iframe are marked and preferred, while
     unloaded/stub players and very short preview clips (finite duration up to 6 s) are
-    deprioritized. Livestreams are detected separately (`duration === Infinity` or a live
+    deprioritized. Placeholder clips (unloaded/errored DOM media, hidden short clips such
+    as `stub.mp4`, or clearly named placeholder files) are omitted from the picker when a
+    real candidate remains; they stay only as a fallback if nothing else exists.
+    Livestreams are detected separately (`duration === Infinity` or a live
     flag) and are never treated as short clips. Ended page videos restart from the
     beginning instead of resuming at the end. The last chosen speed
     is kept for the next video; livestreams start automatically at 1× speed and show a LIVE
@@ -369,8 +372,9 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   its configuration), including frame path, selected iframe URL, duration, load/error
   state, visibility and dimensions. Extracted manifest URLs are bounded and only HTTP(S)
   URLs are accepted. `MediaSelection` deduplicates and ranks the merged candidates so
-  streams from the currently selected iframe win and unloaded/stub/short clips (excluding
-  detected livestreams) are pushed down; a picker dialog lists all candidates when more
+  streams from the currently selected iframe win, placeholder clips are filtered out when
+  a real candidate exists, and unloaded/stub/short clips (excluding detected livestreams)
+  are pushed down; a picker dialog lists all remaining candidates when more
   than one exists and shows the same video/page title that the built-in player uses.
   Media3/ExoPlayer plays the choice with WebView cookies, User-Agent and Referer headers. Playback position and play/pause state are queried from all frames via
   `BridgeScript` and returned with `setTime`; finished/ended page videos restart from the

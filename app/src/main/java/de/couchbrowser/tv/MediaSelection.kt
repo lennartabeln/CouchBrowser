@@ -69,6 +69,10 @@ internal object MediaSelection {
         "mp4", "m4v", "webm", "mkv", "mov", "flv", "avi", "3gp", "ogv"
     )
 
+    private val PLACEHOLDER_NAME_TOKENS = setOf(
+        "stub", "placeholder", "dummy", "blank", "novideo", "no-video", "no_video"
+    )
+
     fun urlPath(url: String): String {
         return try {
             URI(url).path?.lowercase() ?: ""
@@ -229,11 +233,32 @@ internal object MediaSelection {
         val options = byUrl.values.map {
             it.copy(priority = mediaOptionPriority(it, nowElapsedMs, newestCapturedAt))
         }
-        return options.sortedWith(
+        val ranked = options.sortedWith(
             compareBy<MediaOption> { it.priority }
                 .thenByDescending { it.capturedAt }
                 .thenBy { it.url }
         )
+        val withoutPlaceholders = ranked.filterNot { isPlaceholderOption(it) }
+        return if (withoutPlaceholders.isNotEmpty()) withoutPlaceholders else ranked
+    }
+
+    /**
+     * Placeholder/stub players (unloaded or errored DOM media, hidden short
+     * clips such as ok.ru's stub.mp4, or clearly named placeholder files) are
+     * omitted from the picker when at least one real candidate remains. They
+     * stay available as a fallback if they are the only thing on the page.
+     */
+    fun isPlaceholderOption(option: MediaOption): Boolean {
+        if (option.isLive) return false
+        val path = urlPath(option.url)
+        val name = path.substringAfterLast('/').substringBeforeLast('.')
+        val tokens = name.split('-', '_', '.', ' ').filter { it.isNotBlank() }
+        if (tokens.any { it in PLACEHOLDER_NAME_TOKENS }) return true
+        if (option.fromDom) {
+            if (option.hasError || option.readyState <= 0) return true
+            if (isShortClip(option) && !option.visible) return true
+        }
+        return false
     }
 
     private fun mergeDomOptions(a: MediaOption, b: MediaOption): MediaOption {

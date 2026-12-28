@@ -142,8 +142,9 @@ class MediaSelectionTest {
         val options = MediaSelection.rankMediaOptions(snapshot, emptyList())
         assertEquals("https://cdn.test/real.mp4", options[0].url)
         assertTrue(options[0].inSelectedFrame)
-        assertEquals(3, options.size)
-        assertEquals("https://cdn.test/stub.mp4", options.last().url)
+        assertEquals(2, options.size)
+        assertTrue(options.none { it.url.contains("stub.mp4") })
+        assertEquals("https://cdn.test/clip.mp4", options.last().url)
     }
 
     @Test
@@ -189,13 +190,13 @@ class MediaSelectionTest {
         )
         val options = MediaSelection.rankMediaOptions(snapshot, captured, nowElapsedMs = 5_000L)
         assertEquals("https://cdn.test/movie.mp4", options[0].url)
-        assertEquals("https://cdn.test/stub.mp4", options.last().url)
+        assertTrue(options.none { it.url.contains("stub.mp4") })
         assertTrue(options.indexOfFirst { it.url.endsWith("clip.mp4") } >
             options.indexOfFirst { it.url.endsWith("movie.mp4") })
     }
 
     @Test
-    fun rankMediaOptionsKeepsEndedClipAboveUnloadedStub() {
+    fun rankMediaOptionsKeepsEndedVisibleShortClipAndFiltersStub() {
         val snapshot = MediaQuerySnapshot(
             items = listOf(
                 DomMediaCandidate(
@@ -224,9 +225,10 @@ class MediaSelectionTest {
             )
         )
         val options = MediaSelection.rankMediaOptions(snapshot, emptyList())
+        assertEquals(1, options.size)
         assertEquals("https://cdn.test/real.mp4", options[0].url)
-        assertEquals("https://cdn.test/stub.mp4", options[1].url)
         assertTrue(MediaSelection.isShortClip(options[0]))
+        assertTrue(options.none { it.url.contains("stub.mp4") })
     }
 
     @Test
@@ -260,8 +262,9 @@ class MediaSelectionTest {
             )
         )
         val options = MediaSelection.rankMediaOptions(snapshot, emptyList())
+        assertEquals(1, options.size)
         assertEquals("https://cdn.test/movie.mp4", options[0].url)
-        assertTrue(options[1].inSelectedFrame)
+        assertFalse(options[0].inSelectedFrame)
     }
 
     @Test
@@ -337,11 +340,50 @@ class MediaSelectionTest {
             )
         )
         val options = MediaSelection.rankMediaOptions(snapshot, emptyList(), nowElapsedMs = 10_000L)
+        assertEquals(1, options.size)
         assertEquals("https://ok6-1.vkuser.net/video.m3u8?cmd=videoPlayerCdn", options[0].url)
         assertFalse(options[0].fromDom)
         assertTrue(options[0].inSelectedFrame)
-        assertEquals("https://st-ok.cdn-vk.ru/res/i/video/stub.mp4", options[1].url)
-        assertTrue(MediaSelection.isShortClip(options[1]))
+    }
+
+    @Test
+    fun rankMediaOptionsFiltersPlaceholderFilesAndKeepsFallback() {
+        val placeholder = MediaQuerySnapshot(
+            items = listOf(
+                DomMediaCandidate(
+                    url = "https://cdn.test/stub.mp4",
+                    durationSec = 1.0,
+                    readyState = 4,
+                    ended = true,
+                    visible = false
+                )
+            )
+        )
+        val fallback = MediaSelection.rankMediaOptions(placeholder, emptyList())
+        assertEquals(1, fallback.size)
+        assertTrue(MediaSelection.isPlaceholderOption(fallback[0]))
+
+        val mixed = MediaSelection.rankMediaOptions(
+            snapshot = MediaQuerySnapshot(
+                items = listOf(
+                    DomMediaCandidate(
+                        url = "https://cdn.test/placeholder.mp4",
+                        durationSec = 120.0,
+                        readyState = 4,
+                        visible = true
+                    ),
+                    DomMediaCandidate(
+                        url = "https://cdn.test/real.mp4",
+                        durationSec = 120.0,
+                        readyState = 4,
+                        paused = false,
+                        visible = true
+                    )
+                )
+            ),
+            captured = emptyList()
+        )
+        assertEquals(listOf("https://cdn.test/real.mp4"), mixed.map { it.url })
     }
 
     @Test
