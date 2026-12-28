@@ -371,8 +371,8 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   URLs are accepted. `MediaSelection` deduplicates and ranks the merged candidates so
   streams from the currently selected iframe win and unloaded/stub/short clips (excluding
   detected livestreams) are pushed down; a picker dialog lists all candidates when more
-  than one exists. Media3/ExoPlayer plays the choice with WebView cookies, User-Agent and
-  Referer headers. Playback position and play/pause state are queried from all frames via
+  than one exists and shows the same video/page title that the built-in player uses.
+  Media3/ExoPlayer plays the choice with WebView cookies, User-Agent and Referer headers. Playback position and play/pause state are queried from all frames via
   `BridgeScript` and returned with `setTime`; finished/ended page videos restart from the
   beginning. Pending opens (including the picker dialog) are tied to a navigation
   generation and canceled on page changes/background, with page playback restored on

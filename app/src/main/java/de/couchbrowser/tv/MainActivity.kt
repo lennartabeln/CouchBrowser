@@ -2545,8 +2545,14 @@ class MainActivity : Activity() {
         }
         val display = mediaOptionDisplay(option.url)
         val secondLine = if (meta.isEmpty()) display else meta.joinToString(" · ") + " · " + display
-        if (tags.isEmpty()) return secondLine
-        return tags.joinToString(" · ") + "\n" + secondLine
+        val title = mediaTitle(option.url).trim()
+        val lines = ArrayList<String>()
+        if (tags.isNotEmpty()) lines.add(tags.joinToString(" · "))
+        if (title.isNotBlank() && !display.endsWith(title, ignoreCase = true)) {
+            lines.add(title)
+        }
+        lines.add(secondLine)
+        return lines.joinToString("\n")
     }
 
     private fun showMediaPicker(options: List<MediaOption>) {
@@ -2579,7 +2585,7 @@ class MainActivity : Activity() {
                 setTextColor(resources.getColorStateList(R.color.tool_text_color, theme))
                 setBackgroundResource(R.drawable.tool_button_bg)
                 setPadding(dp(16f).toInt(), dp(10f).toInt(), dp(16f).toInt(), dp(10f).toInt())
-                maxLines = 3
+                maxLines = 5
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setLineSpacing(0f, 1.05f)
                 setOnClickListener {
