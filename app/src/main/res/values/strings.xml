@@ -32,6 +32,12 @@
     <string name="native_player_not_found">No playable video URL found</string>
     <string name="native_player_error">Playback failed</string>
     <string name="native_player_no_tracks">No selectable tracks available</string>
+    <string name="media_picker_title">Select video / stream</string>
+    <string name="media_picker_recommended">★ Recommended</string>
+    <string name="media_picker_selected_iframe">Selected iframe</string>
+    <string name="media_picker_not_loaded">not loaded</string>
+    <string name="media_picker_short_clip">short clip</string>
+    <string name="media_picker_live">Live</string>
     <string name="player_pause">Pause</string>
     <string name="player_play">Play</string>
     <string name="player_speed">Speed</string>

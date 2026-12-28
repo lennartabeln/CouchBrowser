@@ -213,6 +213,7 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var bookmarkDialog: AlertDialog? = null
     private var historyDialog: AlertDialog? = null
+    private var mediaPickerDialog: AlertDialog? = null
     private var updateStatusText: TextView? = null
     private var updateDetailsText: TextView? = null
     private var updateDetailsScroll: android.widget.ScrollView? = null
@@ -696,7 +697,7 @@ class MainActivity : Activity() {
                 lastMediaRequestAt.set(now)
                 val mediaUrl = urlString
                 if (!isMediaSegmentUrl(url) && mediaCandidateScore(mediaUrl) < 50) {
-                    rememberMediaUrl(mediaUrl, now)
+                    rememberMediaUrl(mediaUrl, now, sourceUrl)
                 }
             }
             return null
@@ -1831,7 +1832,8 @@ class MainActivity : Activity() {
     private fun isAnyDialogShowing(): Boolean =
         updateDialog?.isShowing == true ||
             bookmarkDialog?.isShowing == true ||
-            historyDialog?.isShowing == true
+            historyDialog?.isShowing == true ||
+            mediaPickerDialog?.isShowing == true
 
     private fun fullscreenVideoActive(): Boolean =
         fullscreenView != null || pageFullscreen || player != null
@@ -2416,11 +2418,11 @@ class MainActivity : Activity() {
         return false
     }
 
-    private fun rememberMediaUrl(url: String, at: Long) {
+    private fun rememberMediaUrl(url: String, at: Long, sourceUrl: String = "") {
         if (url.isBlank()) return
         synchronized(capturedMedia) {
             capturedMedia.removeAll { it.url == url }
-            capturedMedia.add(CapturedMedia(url, at))
+            capturedMedia.add(CapturedMedia(url, at, sourceUrl))
             while (capturedMedia.size > 32) {
                 var removeIndex = 0
                 for (i in capturedMedia.indices) {
@@ -2454,6 +2456,14 @@ class MainActivity : Activity() {
         nativePlayerOpening = false
         nativeTimeQueryPending = false
         undoTimePauseOnResume = false
+        val picker = mediaPickerDialog
+        mediaPickerDialog = null
+        if (picker != null) {
+            try {
+                picker.dismiss()
+            } catch (_: Exception) {
+            }
+        }
         if (restore) sendUndoTimePause()
     }
 
@@ -2472,10 +2482,149 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun chooseMediaCandidate(
-        jsCandidates: List<String>,
-        captured: List<CapturedMedia>
-    ): String? = MediaSelection.chooseMediaCandidate(jsCandidates, captured)
+    private fun queryMediaCandidates(onResult: (MediaQuerySnapshot) -> Unit) {
+        val reqId = "m" + System.currentTimeMillis()
+        val startJs = "(function(){try{window.__couchMediaReplies=window.__couchMediaReplies||{};" +
+            "window.__couchMediaSelected=window.__couchMediaSelected||{};" +
+            "var id='" + reqId + "';window.__couchMediaReplies[id]=[];" +
+            "window.__couchMediaSelected[id]=null;" +
+            "window.postMessage({__couchMediaQuery:id},'*');return id;}catch(e){return '';}})()"
+        webView.evaluateJavascript(startJs) { _ ->
+            mainHandler.postDelayed({
+                if (isFinishing || isDestroyed) {
+                    onResult(MediaQuerySnapshot())
+                    return@postDelayed
+                }
+                val readJs = "(function(){try{return JSON.stringify({" +
+                    "selected:window.__couchMediaSelected&&window.__couchMediaSelected['" + reqId + "']," +
+                    "items:(window.__couchMediaReplies&&window.__couchMediaReplies['" + reqId + "'])||[]" +
+                    "});}catch(e){return '{}';}})()"
+                webView.evaluateJavascript(readJs) { raw ->
+                    onResult(MediaSelection.parseMediaQuery(raw))
+                }
+            }, 280L)
+        }
+    }
+
+    private fun mediaOptionDisplay(url: String): String {
+        return try {
+            val uri = Uri.parse(url)
+            val host = uri.host ?: ""
+            val name = (uri.path ?: "").substringAfterLast('/')
+            val display = when {
+                host.isNotBlank() && name.isNotBlank() -> "$host/$name"
+                host.isNotBlank() -> host
+                name.isNotBlank() -> name
+                else -> url
+            }
+            if (display.length > 90) display.take(87) + "…" else display
+        } catch (_: Exception) {
+            if (url.length > 90) url.take(87) + "…" else url
+        }
+    }
+
+    private fun mediaOptionLabel(option: MediaOption, index: Int): String {
+        val tags = ArrayList<String>()
+        if (index == 0) tags.add(getString(R.string.media_picker_recommended))
+        if (option.inSelectedFrame) tags.add(getString(R.string.media_picker_selected_iframe))
+        if (option.isLive) tags.add(getString(R.string.media_picker_live))
+        if (option.fromDom && (option.hasError ||
+                (option.readyState <= 0 && option.durationSec <= 0.0 && !option.isLive))
+        ) {
+            tags.add(getString(R.string.media_picker_not_loaded))
+        }
+        if (MediaSelection.isShortClip(option)) {
+            tags.add(getString(R.string.media_picker_short_clip))
+        }
+        val meta = ArrayList<String>()
+        if (option.durationSec > 0.0) {
+            meta.add(formatPlayerTime((option.durationSec * 1000.0).toLong()))
+        }
+        if (option.videoWidth > 0 && option.videoHeight > 0) {
+            meta.add("${option.videoWidth}×${option.videoHeight}")
+        }
+        val display = mediaOptionDisplay(option.url)
+        val secondLine = if (meta.isEmpty()) display else meta.joinToString(" · ") + " · " + display
+        if (tags.isEmpty()) return secondLine
+        return tags.joinToString(" · ") + "\n" + secondLine
+    }
+
+    private fun showMediaPicker(options: List<MediaOption>) {
+        if (isFinishing || isDestroyed) {
+            nativePlayerOpening = false
+            return
+        }
+        val pad = dp(16f).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(4f).toInt(), pad, 0)
+        }
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(listContainer)
+        }
+        var picked = false
+        var firstRow: TextView? = null
+        var dialogRef: AlertDialog? = null
+        for ((index, option) in options.withIndex()) {
+            val row = TextView(this).apply {
+                text = mediaOptionLabel(option, index)
+                textSize = 16f
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isClickable = true
+                setTextColor(resources.getColorStateList(R.color.tool_text_color, theme))
+                setBackgroundResource(R.drawable.tool_button_bg)
+                setPadding(dp(16f).toInt(), dp(10f).toInt(), dp(16f).toInt(), dp(10f).toInt())
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.05f)
+                setOnClickListener {
+                    if (picked) return@setOnClickListener
+                    picked = true
+                    mediaPickerDialog = null
+                    dialogRef?.dismiss()
+                    if (nativePlayerOpening) {
+                        requestStreamStartTime(option.url)
+                    }
+                }
+            }
+            listContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6f).toInt() })
+            if (firstRow == null) firstRow = row
+        }
+        container.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(340f).toInt()
+        ))
+        val dialog = AlertDialog.Builder(this, R.style.AppDialogTheme)
+            .setTitle(R.string.media_picker_title)
+            .setView(container)
+            .setNegativeButton(R.string.shield_close, null)
+            .create()
+        dialogRef = dialog
+        mediaPickerDialog = dialog
+        dialog.setOnDismissListener {
+            if (mediaPickerDialog === dialog) {
+                mediaPickerDialog = null
+                if (nativePlayerOpening && !picked && player == null) {
+                    cancelPendingNativeOpen()
+                }
+            }
+            syncOverlayVisibility()
+        }
+        dialog.show()
+        syncOverlayVisibility()
+        val focusRow = firstRow
+        focusRow?.post {
+            if (dialog.isShowing) focusRow.requestFocus()
+        }
+    }
 
     private fun openNativePlayer() {
         if (player != null || nativePlayerOpening) return
@@ -2485,38 +2634,26 @@ class MainActivity : Activity() {
         }
         nativePlayerOpening = true
         val openGeneration = nativeOpenGeneration
-        val js = "(function(){try{var out=[];var seen={};" +
-            "function add(u){if(!u)return;u=String(u);" +
-            "if(!/^https?:/i.test(u))return;if(seen[u])return;seen[u]=1;out.push(u);}" +
-            "var vs=document.querySelectorAll('video,audio');" +
-            "for(var i=0;i<vs.length;i++){add(vs[i].currentSrc);add(vs[i].src);" +
-            "var ss=vs[i].querySelectorAll('source');for(var j=0;j<ss.length;j++)add(ss[j].src);}" +
-            "return JSON.stringify(out);}catch(e){return '[]';}})()"
-        webView.evaluateJavascript(js) { raw ->
+        queryMediaCandidates { snapshot ->
             if (openGeneration != nativeOpenGeneration || isFinishing || isDestroyed) {
                 if (openGeneration == nativeOpenGeneration) nativePlayerOpening = false
-                return@evaluateJavascript
+                return@queryMediaCandidates
             }
-            val jsCandidates = ArrayList<String>()
-            try {
-                var text = raw ?: "[]"
-                val parsed = JSONTokener(text).nextValue()
-                if (parsed is String) text = parsed
-                val arr = JSONArray(text)
-                for (i in 0 until arr.length()) {
-                    val u = arr.optString(i, "")
-                    if (u.isNotBlank()) jsCandidates.add(u)
-                }
-            } catch (_: Exception) {}
             val captured = synchronized(capturedMedia) {
                 capturedMedia.toList()
             }
-            val chosen = chooseMediaCandidate(jsCandidates, captured)
-            if (chosen.isNullOrBlank()) {
+            val options = MediaSelection.rankMediaOptions(
+                snapshot,
+                captured,
+                SystemClock.elapsedRealtime()
+            )
+            if (options.isEmpty()) {
                 nativePlayerOpening = false
                 toast(getString(R.string.native_player_not_found))
+            } else if (options.size == 1) {
+                requestStreamStartTime(options[0].url)
             } else {
-                requestStreamStartTime(chosen)
+                showMediaPicker(options)
             }
         }
     }
@@ -2549,7 +2686,7 @@ class MainActivity : Activity() {
                         }
                         return@evaluateJavascript
                     }
-                    val pageState = parsePageVideoState(raw)
+                    val pageState = parsePageVideoState(raw, chosenUrl)
                     val startMs = pageState?.let {
                         (it.t * 1000.0).toLong().coerceAtLeast(0L)
                     } ?: 0L
@@ -4032,8 +4169,8 @@ class MainActivity : Activity() {
     private fun isPageVideoReady(state: PageVideoState?): Boolean =
         MediaSelection.isPageVideoReady(state)
 
-    private fun parsePageVideoState(raw: String?): PageVideoState? =
-        MediaSelection.parsePageVideoState(raw)
+    private fun parsePageVideoState(raw: String?, preferredUrl: String? = null): PageVideoState? =
+        MediaSelection.parsePageVideoState(raw, preferredUrl)
 
     private fun checkPageVideoState(onResult: (PageVideoState?) -> Unit) {
         val reqId = "v" + System.currentTimeMillis()
@@ -4492,6 +4629,10 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
         playerTrackDialog = null
         try {
+            mediaPickerDialog?.dismiss()
+        } catch (_: Exception) {}
+        mediaPickerDialog = null
+        try {
             exo?.release()
         } catch (_: Exception) {}
         updateDialog?.dismiss()
@@ -4500,6 +4641,8 @@ class MainActivity : Activity() {
         bookmarkDialog = null
         historyDialog?.dismiss()
         historyDialog = null
+        mediaPickerDialog?.dismiss()
+        mediaPickerDialog = null
         try {
             root.removeView(webView)
             webView.stopLoading()

@@ -25,7 +25,15 @@ links. Only open websites for which you have permission to use them.
     Play is tapped first and the native player opens as soon as the stream starts.
   - **Built-in player**: a Media3/ExoPlayer overlay plays captured HLS/DASH/progressive
     streams with its own controls (Pause/Play, Seekbar with current time left and total
-    time right, Speed, Audio/Language, Subtitles). The last chosen speed
+    time right, Speed, Audio/Language, Subtitles). Video/audio candidates are collected
+    from every frame (URL, duration, playback/load state, visibility, size) and merged
+    with captured network streams. If more than one candidate remains, a scrollable
+    selection dialog opens with the recommended stream first and initially focused;
+    candidates inside the currently selected iframe are marked and preferred, while
+    unloaded/stub players and very short preview clips (finite duration up to 6 s) are
+    deprioritized. Livestreams are detected separately (`duration === Infinity` or a live
+    flag) and are never treated as short clips. Ended page videos restart from the
+    beginning instead of resuming at the end. The last chosen speed
     is kept for the next video; livestreams start automatically at 1× speed and show a LIVE
     badge with seeking controls hidden. A buffering indicator and a retry/close panel cover
     loading and network errors, and audio focus / becoming-noisy events are handled. Playback
@@ -226,7 +234,7 @@ app/src/main/java/de/couchbrowser/tv/
   DataUrl.kt        Decoder for adblock-rust data: redirect resources
   Bookmarks.kt      Bookmarks (SharedPreferences/JSON), default entries, undo, reordering
   HistoryStore.kt   Persistent browsing history (SharedPreferences/JSON)
-  MediaSelection.kt Stream candidate scoring and page video-state parsing
+  MediaSelection.kt Cross-frame stream candidate parsing/ranking and page video-state parsing
   LocalPages.kt     Home (bookmark tiles/submenu UI/undo bar), blocked, and error pages
   CursorView.kt     Draws the virtual pointer
 app/src/main/assets/blocklist.txt       built-in fallback blocklist
@@ -352,12 +360,18 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   DNS-level blocker on sites that actively detect or obfuscate ads.
 - Built-in player: stream URLs are collected from WebView media requests (manifests and
   containers; HLS/DASH segments and init fragments are skipped and manifests are protected
-  from eviction) and from direct video sources in the document. Media3/ExoPlayer plays
-  them with WebView cookies, User-Agent and Referer headers. Playback position and
-  play/pause state are queried from all frames via `BridgeScript` and returned with
-  `setTime`; pending opens are tied to a navigation generation and canceled on page
-  changes/background, with page playback restored on cancel/error. Color buttons are
-  handled in the Activity's `dispatchKeyEvent`.
+  from eviction) and from `<video>`/`<audio>` elements across all frames via a
+  `BridgeScript` message query, including frame path, selected iframe URL, duration,
+  load/error state, visibility and dimensions. `MediaSelection` deduplicates and ranks
+  the merged candidates so streams from the currently selected iframe win and
+  unloaded/stub/short clips (excluding detected livestreams) are pushed down; a picker
+  dialog lists all candidates when
+  more than one exists. Media3/ExoPlayer plays the choice with WebView cookies, User-Agent
+  and Referer headers. Playback position and play/pause state are queried from all frames
+  via `BridgeScript` and returned with `setTime`; finished/ended page videos restart from
+  the beginning. Pending opens (including the picker dialog) are tied to a navigation
+  generation and canceled on page changes/background, with page playback restored on
+  cancel/error. Color buttons are handled in the Activity's `dispatchKeyEvent`.
 - Direct and pointer control replace native focus navigation within web pages. Players
   that rely entirely on custom mouse/touch input and offer no keyboard navigation can
   still be controlled in pointer mode (yellow button). DRM-protected content depends on the
@@ -367,7 +381,9 @@ app/src/main/res/                       layout, icons, theme, TV banner, launche
   verified: loading pages, direct and pointer control, built-in player and controls
   (livestream detection with 1× speed, live UI, buffering/retry, vertical seekbar focus and
   Up/Down hide),
-  timestamp transfer in both directions, speed retention, menu/list scrolling and scoped
+  cross-frame stream picker with selected-iframe recommendation and stub/short-clip
+  deprioritization, timestamp transfer in both directions, speed retention,
+  menu/list scrolling and scoped
   navigation, bookmark submenu, D-pad reorder mode, delete/undo, last-page and scroll
   restore, pointer auto-hide, idle "Copy Embed" hiding only for playing video (including
   cross-frame), SHA-256 updater flow, color buttons, and address editing. Other sites,

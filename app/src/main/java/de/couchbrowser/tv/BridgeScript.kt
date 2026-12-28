@@ -168,6 +168,116 @@ internal object BridgeScript {
     } catch (e) { return null; }
   }
 
+  function framePath() {
+    var path = [];
+    try {
+      var w = window;
+      while (w && w !== w.top && w.parent) {
+        var p = w.parent;
+        var idx = -1;
+        try {
+          for (var i = 0; i < p.frames.length; i++) {
+            if (p.frames[i] === w) { idx = i; break; }
+          }
+        } catch (eIdx) {}
+        path.unshift(idx);
+        w = p;
+      }
+    } catch (ePath) {}
+    return path;
+  }
+
+  function selectedFrameInfo() {
+    var out = { path: [], urls: [] };
+    try {
+      var el = null;
+      try {
+        var fs = document.querySelector('[data-tv-fullscreen="1"]');
+        if (fs && (fs.tagName === 'IFRAME' || fs.tagName === 'FRAME')) el = fs;
+      } catch (eFs) {}
+      if (!el) {
+        var a = document.activeElement;
+        if (a && (a.tagName === 'IFRAME' || a.tagName === 'FRAME')) el = a;
+      }
+      if (!el) {
+        try {
+          var nav = window.__tvNav;
+          if (nav && nav.getCurrentElement) {
+            var c = nav.getCurrentElement();
+            if (c && (c.tagName === 'IFRAME' || c.tagName === 'FRAME')) el = c;
+          }
+        } catch (eNav) {}
+      }
+      if (!el) return out;
+      var frames = document.querySelectorAll('iframe, frame');
+      for (var i = 0; i < frames.length; i++) {
+        if (frames[i] === el) { out.path = [i]; break; }
+      }
+      var src = '';
+      try { src = el.currentSrc || el.src || el.getAttribute('src') || ''; } catch (eSrc) {}
+      if (src) out.urls.push(String(src));
+    } catch (eSel) {}
+    return out;
+  }
+
+  function collectMediaCandidates(id) {
+    var out = [];
+    var frameUrl = '';
+    try { frameUrl = String(location.href || ''); } catch (eUrl) {}
+    var path = framePath();
+    var vw = window.innerWidth || 1;
+    var vh = window.innerHeight || 1;
+    var viewportArea = vw * vh;
+    var nodes = [];
+    try { nodes = document.querySelectorAll('video,audio'); } catch (eNodes) {}
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var url = '';
+      try { url = String(el.currentSrc || el.src || ''); } catch (eCur) {}
+      if (!/^https?:/i.test(url)) {
+        try {
+          var ss = el.querySelectorAll('source');
+          for (var j = 0; j < ss.length; j++) {
+            var su = String(ss[j].src || ss[j].getAttribute('src') || '');
+            if (/^https?:/i.test(su)) { url = su; break; }
+          }
+        } catch (eSrc) {}
+      }
+      if (!/^https?:/i.test(url)) continue;
+      var rect = null;
+      try { rect = el.getBoundingClientRect(); } catch (eRect) {}
+      var duration = 0;
+      var live = false;
+      try {
+        var rawDuration = Number(el.duration);
+        if (isFinite(rawDuration) && rawDuration > 0) duration = rawDuration;
+        else if (rawDuration === Infinity) live = true;
+      } catch (eDur) {}
+      var visible = isVisible(el);
+      out.push({
+        __couchMediaReply: id,
+        url: url,
+        frameUrl: frameUrl,
+        framePath: path,
+        tag: String(el.tagName || 'video').toLowerCase(),
+        duration: duration,
+        live: live,
+        currentTime: Number(el.currentTime) || 0,
+        paused: !!el.paused,
+        ended: !!el.ended,
+        readyState: Number(el.readyState) || 0,
+        networkState: Number(el.networkState) || 0,
+        hasError: !!(el.error) || (Number(el.networkState) === 3),
+        visible: visible,
+        area: rect ? Math.max(0, rect.width * rect.height) : 0,
+        viewportArea: viewportArea,
+        videoWidth: Number(el.videoWidth) || 0,
+        videoHeight: Number(el.videoHeight) || 0
+      });
+    }
+    return out;
+  }
+
   function toggleVideo(v) {
     try {
       if (!v) return false;
@@ -821,6 +931,50 @@ internal object BridgeScript {
       }
       return;
     }
+    if (d.__couchMediaReply) {
+      var mediaReplyId = String(d.__couchMediaReply);
+      if (isTop) {
+        if (!isDescendantFrameSource(ev.source)) return;
+        if (!window.__couchMediaReplies) window.__couchMediaReplies = {};
+        if (!window.__couchMediaReplies[mediaReplyId]) window.__couchMediaReplies[mediaReplyId] = [];
+        window.__couchMediaReplies[mediaReplyId].push(d);
+      } else {
+        if (!isDescendantFrameSource(ev.source)) return;
+        try { window.parent.postMessage(d, '*'); } catch (eMediaFwd) {}
+      }
+      return;
+    }
+    if (d.__couchMediaQuery) {
+      if (isTop) {
+        if (ev.source !== window) return;
+      } else {
+        if (ev.source !== window.parent) return;
+      }
+      var mediaQueryId = String(d.__couchMediaQuery);
+      if (isTop) {
+        if (!window.__couchMediaReplies) window.__couchMediaReplies = {};
+        if (!window.__couchMediaReplies[mediaQueryId]) window.__couchMediaReplies[mediaQueryId] = [];
+        if (!window.__couchMediaSelected) window.__couchMediaSelected = {};
+        window.__couchMediaSelected[mediaQueryId] = selectedFrameInfo();
+      }
+      var ownMedia = collectMediaCandidates(mediaQueryId);
+      if (isTop) {
+        for (var moi = 0; moi < ownMedia.length; moi++) {
+          window.__couchMediaReplies[mediaQueryId].push(ownMedia[moi]);
+        }
+      } else {
+        for (var mpi = 0; mpi < ownMedia.length; mpi++) {
+          try { window.parent.postMessage(ownMedia[mpi], '*'); } catch (eOwnMedia) {}
+        }
+      }
+      var mediaFrames = childFrames();
+      for (var mfi = 0; mfi < mediaFrames.length; mfi++) {
+        try {
+          mediaFrames[mfi].contentWindow.postMessage({ __couchMediaQuery: mediaQueryId }, '*');
+        } catch (eMediaChild) {}
+      }
+      return;
+    }
     if (d.__couchTimeReply) {
       var replyId = String(d.__couchTimeReply);
       if (isTop) {
@@ -858,11 +1012,15 @@ internal object BridgeScript {
           var qd = Number(qv.duration) || 0;
           var qr = null;
           try { qr = qv.getBoundingClientRect(); } catch (eTimeRect) {}
+          var qurl = '';
+          try { qurl = String(qv.currentSrc || qv.src || ''); } catch (eTimeUrl) {}
           var qrec = {
             __couchTimeReply: qid,
             t: qt,
             d: qd,
             paused: qwasPaused,
+            ended: !!qv.ended,
+            url: qurl,
             visible: isVisible(qv),
             area: qr ? (qr.width * qr.height) : 0
           };

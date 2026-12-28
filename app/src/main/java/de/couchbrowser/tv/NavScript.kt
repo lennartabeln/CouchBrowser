@@ -2274,6 +2274,7 @@ internal object NavScript {
     exitFullscreen: exitFullscreen,
     isFullscreen: function () { return !!fsEl; },
     getFullscreenElement: function () { return fsEl; },
+    getCurrentElement: function () { return current; },
     _debug: function () {
       var list = candidates();
       var summary = [];
